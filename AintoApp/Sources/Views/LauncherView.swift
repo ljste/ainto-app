@@ -6,7 +6,6 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
     private let model: SearchViewModel
     private let queryField = NSTextField()
     private let footer = NSTextField(labelWithString: "")
-    private let hints = NSTextField(labelWithString: "")
     private let updateButton = NSButton()
     private let scroll = NSScrollView()
     private let table = ResultsTable()
@@ -28,11 +27,8 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         queryField.placeholderString = "Search..."
         queryField.delegate = self
         queryField.setAccessibilityLabel("Search")
-        for label in [footer, hints] {
-            label.font = .systemFont(ofSize: 11)
-            label.textColor = .secondaryLabelColor
-        }
-        hints.lineBreakMode = .byTruncatingTail
+        footer.font = .systemFont(ofSize: 11)
+        footer.textColor = .secondaryLabelColor
         updateButton.isBordered = false
         updateButton.target = self
         updateButton.action = #selector(showUpdate)
@@ -59,7 +55,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         scroll.scrollerStyle = .overlay
         scroll.documentView = table
 
-        for child in [queryField, scroll, footer, hints, updateButton] as [NSView] {
+        for child in [queryField, scroll, footer, updateButton] as [NSView] {
             addSubview(child)
         }
         model.$results.sink { [weak self] _ in self?.rowsChanged = true }.store(in: &subscriptions)
@@ -87,6 +83,12 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
     func controlTextDidChange(_ notification: Notification) {
         model.query = queryField.stringValue
         pendingSearch?.cancel()
+        guard model.hasSearchQuery else {
+            pendingSearch = nil
+            model.performSearch()
+            return
+        }
+
         let task = DispatchWorkItem { [weak self] in self?.finishSearch() }
         pendingSearch = task
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25), execute: task)
@@ -97,7 +99,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         task.cancel()
         pendingSearch = nil
         if model.page == .main {
-            model.performSearch(query: model.query)
+            model.performSearch()
         }
     }
 
@@ -121,15 +123,9 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         for cell in table.visibleCells {
             cell.updateHighlight(isSelected: table.row(for: cell) == selected)
         }
-        footer.stringValue = !model.query.isEmpty ? model.statusText : ""
+        footer.stringValue = model.statusText
         updateButton.isHidden = !footer.stringValue.isEmpty || model.pendingUpdateVersion == nil
         if let version = model.pendingUpdateVersion { updateButton.title = "Ainto \(version) is available" }
-        var shortcuts: [String] = []
-        if !model.currentActions.isEmpty { shortcuts.append("⌘ K  actions") }
-        if hasRows { shortcuts.append("↑ ↓  navigate     ↵  open") }
-        if !model.query.isEmpty { shortcuts.append("esc  clear") }
-        shortcuts.append("⌘ ,  settings")
-        hints.stringValue = shortcuts.joined(separator: "     ")
         needsLayout = true
     }
 
@@ -141,9 +137,6 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         scroll.frame = NSRect(x: 0, y: 48, width: width, height: max(0, top - 58))
         footer.frame = NSRect(x: 20, y: 11, width: 150, height: 16)
         updateButton.frame = NSRect(x: 12, y: 7, width: 175, height: 24)
-        let occupiedWidth = updateButton.isHidden ? 20 + footer.intrinsicContentSize.width : updateButton.frame.maxX
-        let hintsWidth = min(hints.intrinsicContentSize.width, max(0, width - occupiedWidth - 32))
-        hints.frame = NSRect(x: width - 20 - hintsWidth, y: 11, width: hintsWidth, height: 16)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { model.results.count }

@@ -93,7 +93,10 @@ final class SearchPanel: NSPanel, NSWindowDelegate {
 
     func showPanel() {
         previousApp = NSWorkspace.shared.frontmostApplication
-        if viewModel.page == .main { launcherView.update() }
+        if viewModel.page == .main {
+            if !viewModel.query.isEmpty { viewModel.clearQuery() }
+            launcherView.update()
+        }
 
         // Do NOT call NSApp.activate — keep the previous app focused
         makeKeyAndOrderFront(nil)

@@ -163,6 +163,28 @@ struct ClipboardItem: Identifiable {
         rc_free_string(cStr)
         return (dir as NSString).appendingPathComponent(filename)
     }
+
+    func write(to pasteboard: NSPasteboard) -> Bool {
+        let value: NSPasteboardWriting
+        switch contentType {
+        case "text":
+            guard let text else { return false }
+            value = text as NSString
+        case "file":
+            guard let filePath else { return false }
+            value = URL(fileURLWithPath: filePath) as NSURL
+        case "image":
+            guard let imagePath, let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)) else { return false }
+            let image = NSPasteboardItem()
+            guard image.setData(data, forType: .png) else { return false }
+            value = image
+        default:
+            return false
+        }
+
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([value])
+    }
 }
 
 /// Snippet item model.
@@ -221,7 +243,10 @@ final class SearchViewModel: ObservableObject {
         }
     }
     @Published var clipboardTypeFilter: ClipboardTypeFilter = .all {
-        didSet { rebuildFilteredClipboardItems() }
+        didSet {
+            clipboardSelectedIndex = 0
+            rebuildFilteredClipboardItems()
+        }
     }
     @Published var debouncedClipboardFilter: String = ""
     private var clipboardFilterTask: DispatchWorkItem?
@@ -243,8 +268,8 @@ final class SearchViewModel: ObservableObject {
     @Published var pendingUpdateVersion: String? {
         didSet {
             // The "Update Ainto" result only exists in search results.
-            if page == .main && !query.isEmpty {
-                performSearch(query: query)
+            if page == .main && hasSearchQuery {
+                performSearch()
             }
         }
     }
@@ -252,7 +277,12 @@ final class SearchViewModel: ObservableObject {
     /// Callback to bring Sparkle's update alert to the front (set by AppDelegate)
     var onShowUpdate: (() -> Void)?
 
+    var hasSearchQuery: Bool {
+        query.contains { !$0.isWhitespace }
+    }
+
     var statusText: String {
+        guard hasSearchQuery else { return "" }
         switch results.count {
         case 0: return "No results"
         case 1: return "1 result"
@@ -262,15 +292,11 @@ final class SearchViewModel: ObservableObject {
 
     func clearQuery() {
         query = ""
-        performSearch(query: query)
+        performSearch()
     }
 
     func selectAll() {
         if page == .main { onSelectQuery?() }
-        // Refresh default results if query is empty
-        if query.isEmpty {
-            results = buildDefaultResults()
-        }
     }
 
     private var hasAppIndex = false
@@ -290,12 +316,8 @@ final class SearchViewModel: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.isRefreshingApps = false
-                guard changed, self.page == .main else { return }
-                if self.query.isEmpty {
-                    self.results = self.buildDefaultResults()
-                } else {
-                    self.performSearch(query: self.query)
-                }
+                guard changed, self.page == .main, self.hasSearchQuery else { return }
+                self.performSearch()
             }
         }
     }
@@ -329,9 +351,9 @@ final class SearchViewModel: ObservableObject {
 
     // MARK: - Main search
 
-    func performSearch(query: String) {
-        guard !query.isEmpty else {
-            results = buildDefaultResults()
+    func performSearch() {
+        guard hasSearchQuery else {
+            results = []
             selectedIndex = 0
             return
         }
@@ -464,18 +486,14 @@ final class SearchViewModel: ObservableObject {
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.debouncedClipboardFilter = self.clipboardFilter
-            // Search via SQLite instead of in-memory filter
-            self.clipboardItems = self.fetchClipboardItems(query: self.debouncedClipboardFilter, offset: 0)
-            self.clipboardHasMore = self.clipboardItems.count >= self.clipboardPageSize
-            self.clipboardSelectedIndex = 0
-            self.rebuildFilteredClipboardItems()
+            self.loadClipboardItems()
         }
         clipboardFilterTask = task
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
     }
 
     func loadClipboardItems() {
-        clipboardItems = fetchClipboardItems(query: nil, offset: 0)
+        clipboardItems = fetchClipboardItems(query: debouncedClipboardFilter, offset: 0)
         clipboardHasMore = clipboardItems.count >= clipboardPageSize
         clipboardSelectedIndex = 0
         rebuildFilteredClipboardItems()
@@ -541,31 +559,8 @@ final class SearchViewModel: ObservableObject {
 
     func pasteSelectedClipboardItem() {
         let items = filteredClipboardItems
-        guard clipboardSelectedIndex < items.count else { return }
-        let item = items[clipboardSelectedIndex]
-
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-
-        switch item.contentType {
-        case "text":
-            if let text = item.text {
-                pasteboard.setString(text, forType: .string)
-            }
-        case "file":
-            if let path = item.filePath {
-                let url = URL(fileURLWithPath: path) as NSURL
-                pasteboard.writeObjects([url])
-            }
-        case "image":
-            if let path = item.imagePath, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                pasteboard.setData(data, forType: .png)
-            }
-        default:
-            break
-        }
-
-        // Hide panel and paste into the previously focused app
+        guard items.indices.contains(clipboardSelectedIndex),
+              items[clipboardSelectedIndex].write(to: .general) else { return }
         onPasteAndHide?()
     }
 
@@ -724,48 +719,6 @@ final class SearchViewModel: ObservableObject {
                 }
             },
         ]
-    }
-
-    // MARK: - Default Results
-
-    /// Build results shown when search query is empty.
-    private func buildDefaultResults() -> [SearchResult] {
-        var results: [SearchResult] = []
-
-        // Frequently used apps (top 5 by ranking)
-        if let cStr = rc_get_top_apps(5) {
-            let jsonStr = String(cString: cStr)
-            rc_free_string(cStr)
-            if let data = jsonStr.data(using: .utf8),
-               let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                for entry in entries {
-                    let name = entry["display_name"] as? String ?? ""
-                    let path = entry["path"] as? String ?? ""
-                    var result = SearchResult(
-                        title: name,
-                        subtitle: path
-                    ) {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
-                        rc_update_ranking(path)
-                    }
-                    result.actions = Self.appActions(path: path)
-                    results.append(result)
-                }
-            }
-        }
-
-        // Built-in commands
-        results.append(SearchResult(
-            title: "Clipboard History",
-            subtitle: "Command"
-        ) { [weak self] in self?.goToClipboard() })
-
-        results.append(SearchResult(
-            title: "Snippets",
-            subtitle: "Command"
-        ) { [weak self] in self?.goToSnippets() })
-
-        return results
     }
 
     // MARK: - Command Ranking

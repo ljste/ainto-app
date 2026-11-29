@@ -121,29 +121,15 @@ struct SnippetView: View {
                 }
             }
 
-            // Footer
-            HStack {
-                if !viewModel.isEditingSnippet {
-                    Text("\(viewModel.filteredSnippets.count) snippets")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                HStack(spacing: 12) {
-                    if viewModel.isEditingSnippet {
-                        KeyHint(keys: ["⌘", "↵"], label: "save")
-                        KeyHint(keys: ["esc"], label: "cancel")
-                    } else {
-                        KeyHint(keys: ["⌘", "N"], label: "new")
-                        KeyHint(keys: ["⌘", "E"], label: "edit")
-                        KeyHint(keys: ["↵"], label: "paste")
-                        KeyHint(keys: ["esc"], label: "back")
-                    }
-                }
+            if !viewModel.isEditingSnippet {
+                Text("\(viewModel.filteredSnippets.count) snippets")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .barBackground()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .barBackground()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -27,7 +27,7 @@
 | Feature | Description |
 |---------|-------------|
 | **App Search** | Fuzzy search and launch macOS apps instantly |
-| **Clipboard History** | Persistent history with text, image, and file support |
+| **Clipboard History** | Search for **Clipboard History**, select a saved text, image, or file, and click **Copy** |
 | **Snippets** | Text expansion in any app with dynamic placeholders (`{date}`, `{clipboard}`, `{time}`, `{uuid}`) |
 
 Press **Command + Comma** in the launcher to open Settings. You can quit Ainto from there.

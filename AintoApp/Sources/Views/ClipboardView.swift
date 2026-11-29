@@ -13,6 +13,8 @@ enum ClipboardTypeFilter: String, CaseIterable {
 struct ClipboardView: View {
     @ObservedObject var viewModel: SearchViewModel
     @FocusState private var isFilterFocused: Bool
+    @State private var copiedItemID: Int64?
+    @State private var showCopyError = false
     /// Debounced preview item — avoids expensive ClipboardPreview re-renders
     /// (file I/O) during rapid up/down key navigation.
     @State private var previewItem: ClipboardItem?
@@ -71,6 +73,19 @@ struct ClipboardView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                Button(copiedItemID != nil && copiedItemID == selectedItem?.id ? "Copied" : "Copy") {
+                    guard let item = selectedItem else { return }
+                    if item.write(to: .general) {
+                        copiedItemID = item.id
+                    } else {
+                        showCopyError = true
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedItem == nil)
+                .accessibilityIdentifier("copyClipboardItem")
+                .help("Copy the selected item to the clipboard")
             }
             .padding(.horizontal, 20)
             .frame(height: Theme.searchBarHeight)
@@ -121,26 +136,22 @@ struct ClipboardView: View {
                     schedulePreviewUpdate()
                 }
             }
-
-            // Footer
-            HStack {
-                Spacer()
-                HStack(spacing: 12) {
-                    KeyHint(keys: ["⌘", "⌫"], label: "delete")
-                    KeyHint(keys: ["↵"], label: "paste")
-                    KeyHint(keys: ["esc"], label: "back")
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .barBackground()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: copiedItemID) {
+            guard copiedItemID != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedItemID = nil
+        }
+        .alert("Couldn’t copy this item", isPresented: $showCopyError) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     private var selectedItem: ClipboardItem? {
         let items = viewModel.filteredClipboardItems
-        guard viewModel.clipboardSelectedIndex < items.count else { return nil }
+        guard items.indices.contains(viewModel.clipboardSelectedIndex) else { return nil }
         return items[viewModel.clipboardSelectedIndex]
     }
 

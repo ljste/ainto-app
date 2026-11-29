@@ -37,19 +37,6 @@ struct ActionPanelView: View {
                 }
             }
             .padding(.vertical, 4)
-
-            // Footer
-            HStack {
-                Spacer()
-                HStack(spacing: 12) {
-                    KeyHint(keys: ["↑", "↓"], label: "navigate")
-                    KeyHint(keys: ["↵"], label: "run")
-                    KeyHint(keys: ["esc"], label: "close")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .barBackground(inset: Theme.popoverRowInset, radius: Theme.popoverRowRadius)
         }
         .frame(width: 260)
         .panelChrome()
