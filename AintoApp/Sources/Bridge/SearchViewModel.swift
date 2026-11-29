@@ -351,7 +351,7 @@ final class SearchViewModel: ObservableObject {
                     let ranking = entry["ranking"] as? Int ?? 0
                     var result = SearchResult(
                         title: name,
-                        subtitle: "Application",
+                        subtitle: path,
                         score: fuzzyScore(query, name) + ranking
                     ) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
@@ -743,7 +743,7 @@ final class SearchViewModel: ObservableObject {
                     let path = entry["path"] as? String ?? ""
                     var result = SearchResult(
                         title: name,
-                        subtitle: "Application"
+                        subtitle: path
                     ) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
                         rc_update_ranking(path)

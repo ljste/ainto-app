@@ -279,6 +279,7 @@ final class LauncherCellView: NSView {
 
         subtitleLabel.font = .systemFont(ofSize: 10)
         subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.allowsExpansionToolTips = true
         subtitleLabel.maximumNumberOfLines = 1
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
