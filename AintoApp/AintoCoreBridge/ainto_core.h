@@ -24,6 +24,7 @@ int32_t rc_config_save(const char* json);
 // ============================================================
 
 /// Discover all installed apps, returns JSON array string
+bool rc_refresh_app_index(void);
 const char* rc_discover_apps(bool store_icons);
 
 /// Search apps by query, returns JSON array string
@@ -93,40 +94,6 @@ int32_t rc_snippets_save(const char* json);
 /// Expand a snippet's text with placeholders resolved
 /// clipboard_text can be NULL
 const char* rc_snippet_expand(const char* expansion_text, const char* clipboard_text);
-
-// ============================================================
-// AI Commands
-// ============================================================
-
-/// Load custom AI commands, returns JSON array string.
-/// Returns NULL if the file exists but could not be read/parsed.
-const char* rc_ai_commands_load(void);
-
-/// Save custom AI commands from JSON array string
-int32_t rc_ai_commands_save(const char* json);
-
-// ============================================================
-// Claude Code
-// ============================================================
-
-/// Start a Claude session, returns session handle or NULL on error
-/// resume_session_id can be NULL for new session
-void* rc_claude_start(const char* query, const char* binary, const char* resume_session_id);
-
-/// Get session ID (available after first chunk)
-const char* rc_claude_get_session_id(void* session);
-
-/// Read next chunk from Claude stream, returns text or NULL when done
-const char* rc_claude_next_chunk(void* session);
-
-/// Get stderr output for error diagnosis
-const char* rc_claude_get_stderr(void* session);
-
-/// Cancel a running Claude session (kills child process, does not free memory)
-void rc_claude_cancel(void* session);
-
-/// Free a Claude session (call after reader thread has finished)
-void rc_claude_free(void* session);
 
 // ============================================================
 // Memory Management

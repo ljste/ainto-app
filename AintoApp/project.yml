@@ -26,6 +26,8 @@ settings:
       CODE_SIGN_IDENTITY: "Local Self-Signed"
       CODE_SIGN_STYLE: Manual
       CODE_SIGN_ENTITLEMENTS: Resources/Ainto.entitlements
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
       SWIFT_COMPILATION_MODE: wholemodule
       SWIFT_OPTIMIZATION_LEVEL: -O
 

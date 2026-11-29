@@ -4,7 +4,7 @@ import AintoCore
 import Sparkle
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var searchPanel: SearchPanel?
     private var hotkeyManager: HotkeyManager?
     private var clipboardMonitor: ClipboardMonitor?
@@ -55,12 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Start Sparkle auto-update (only in .app bundle)
         setupSparkle()
 
-        // Set up search panel
-        searchPanel = SearchPanel()
-        searchPanel?.viewModel.onSnippetsChanged = { [weak self] in
-            self?.textExpander?.reloadSnippets()
-        }
-
         // Set up global hotkey
         hotkeyManager = HotkeyManager { [weak self] in
             self?.toggleSearchPanel()
@@ -85,9 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onShowUpdate: { [weak self] in self?.showPendingUpdate() }
         )
 
-        searchPanel?.viewModel.onShowUpdate = { [weak self] in
-            self?.showPendingUpdate()
-        }
         updateReminder.onChange = { [weak self] version in
             self?.searchPanel?.viewModel.pendingUpdateVersion = version
             self?.trayManager?.setPendingUpdate(version)
@@ -95,15 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Watch ~/.config/ainto/ for external file changes (e.g. manual TOML edits)
         watchConfigDirectory()
-
-        // Seed search's in-memory lists once, after installing the watchers so
-        // an external save cannot fall between the initial read and observation.
-        // Later edits are handled by the save paths and config watchers.
-        searchPanel?.viewModel.loadSnippets()
-        searchPanel?.viewModel.loadAICommands()
     }
 
-    private static let watchedConfigFiles = ["snippets.toml", "ai-commands.toml", "config.toml"]
+    private static let watchedConfigFiles = ["snippets.toml", "config.toml"]
 
     private var configDirectory: String { NSHomeDirectory() + "/.config/ainto" }
 
@@ -193,10 +178,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Covers both the Settings toggle (saved via rc_config_save)
             // and manual TOML edits.
             applySnippetsEnabled()
-        } else {
+        } else if name == "snippets.toml" {
             searchPanel?.viewModel.loadSnippets()
-            searchPanel?.viewModel.loadAICommands()
-            textExpander?.reloadSnippets()
+            applySnippetsEnabled()
         }
     }
 
@@ -210,6 +194,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func toggleSearchPanel() {
+        if searchPanel == nil {
+            let panel = SearchPanel()
+            panel.viewModel.onSnippetsChanged = { [weak self] in self?.applySnippetsEnabled() }
+            panel.viewModel.onShowUpdate = { [weak self] in self?.showPendingUpdate() }
+            panel.viewModel.pendingUpdateVersion = updateReminder.pendingVersion
+            panel.viewModel.loadSnippets()
+            searchPanel = panel
+        }
         guard let panel = searchPanel else { return }
         if panel.isPanelVisible {
             panel.hidePanel()
@@ -234,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         window.contentView = hostingView
+        window.delegate = self
         window.isReleasedWhenClosed = false
         window.title = "Settings"
         window.titlebarAppearsTransparent = true
@@ -262,17 +255,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow = window
     }
 
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === settingsWindow { settingsWindow = nil }
+    }
+
     private func initializeRustCore() {
         // Read per-pool limits from config.toml so eviction matches what
         // the user sees in Settings ("Max text items" / "Max image items").
         // Falls back to the same defaults the Settings UI shows.
         let (maxText, maxImage) = loadClipboardLimits()
         let _ = rc_clipboard_init(UInt64(maxText), UInt64(maxImage))
-
-        // Discover apps (without icons — Swift loads icons via NSWorkspace)
-        if let discovered = rc_discover_apps(false) {
-            rc_free_string(discovered)
-        }
     }
 
     /// Start or stop the keystroke event tap to match `snippets_enabled` in

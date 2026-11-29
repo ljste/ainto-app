@@ -100,7 +100,17 @@ pub extern "C" fn rc_discover_apps(store_icons: bool) -> *const c_char {
         })
         .collect();
 
-    // Store in global index
+    replace_app_index(apps);
+    let json = serde_json::to_string(&json_entries).unwrap_or_else(|_| "[]".to_string());
+    to_c_string(&json)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rc_refresh_app_index() -> bool {
+    replace_app_index(discovery::get_installed_apps(false))
+}
+
+fn replace_app_index(apps: Vec<search::AppEntry>) -> bool {
     if let Ok(mut idx) = APP_INDEX.lock() {
         // Load rankings
         let rankings = if let Ok(cfg_dir) = config::config_dir() {
@@ -110,11 +120,12 @@ pub extern "C" fn rc_discover_apps(store_icons: bool) -> *const c_char {
         };
         let mut index = search::AppIndex::new(apps);
         index.apply_rankings(&rankings);
-        *idx = Some(index);
+        if idx.as_ref() != Some(&index) {
+            *idx = Some(index);
+            return true;
+        }
     }
-
-    let json = serde_json::to_string(&json_entries).unwrap_or_else(|_| "[]".to_string());
-    to_c_string(&json)
+    false
 }
 
 #[unsafe(no_mangle)]
@@ -492,120 +503,4 @@ pub extern "C" fn rc_snippet_expand(
     let clip = from_c_str(clipboard_text);
     let result = snippets::resolve_placeholders(&text, clip.as_deref());
     to_c_string(&result)
-}
-
-// ============================================================
-// AI Commands
-// ============================================================
-
-/// Returns null when ai-commands.toml exists but could not be read or parsed.
-/// A missing file is not an error — it is seeded with the built-in defaults.
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_ai_commands_load() -> *const c_char {
-    let path = config::config_dir()
-        .map(|d| d.join("ai-commands.toml"))
-        .unwrap_or_default();
-    let Ok(cmds) = crate::ai_commands::load_commands(&path) else {
-        return ptr::null();
-    };
-    let json = serde_json::to_string(&cmds).unwrap_or_else(|_| "[]".to_string());
-    to_c_string(&json)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_ai_commands_save(json: *const c_char) -> i32 {
-    let Some(json_str) = from_c_str(json) else {
-        return -1;
-    };
-    let Ok(cmds) = serde_json::from_str::<Vec<crate::ai_commands::AiCommand>>(&json_str) else {
-        return -1;
-    };
-    let path = match config::config_dir() {
-        Ok(d) => d.join("ai-commands.toml"),
-        Err(_) => return -1,
-    };
-    match crate::ai_commands::save_commands(&path, &cmds) {
-        Ok(()) => 0,
-        Err(_) => -1,
-    }
-}
-
-// ============================================================
-// Claude Code
-// ============================================================
-
-// Claude sessions are boxed and passed as opaque pointers
-use crate::claude::ClaudeSession;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_start(
-    query: *const c_char,
-    binary: *const c_char,
-    resume_session_id: *const c_char,
-) -> *mut std::ffi::c_void {
-    let Some(q) = from_c_str(query) else {
-        return ptr::null_mut();
-    };
-    let bin = from_c_str(binary).unwrap_or_else(|| "claude".to_string());
-    let resume_id = from_c_str(resume_session_id);
-
-    match ClaudeSession::start(&q, &bin, resume_id.as_deref()) {
-        Ok(session) => Box::into_raw(Box::new(session)) as *mut std::ffi::c_void,
-        Err(_) => ptr::null_mut(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_get_session_id(session: *mut std::ffi::c_void) -> *const c_char {
-    if session.is_null() {
-        return ptr::null();
-    }
-    let session = unsafe { &*(session as *const ClaudeSession) };
-    match &session.session_id {
-        Some(id) => to_c_string(id),
-        None => ptr::null(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_next_chunk(session: *mut std::ffi::c_void) -> *const c_char {
-    if session.is_null() {
-        return ptr::null();
-    }
-    let session = unsafe { &mut *(session as *mut ClaudeSession) };
-
-    match session.next_chunk() {
-        Some(text) => to_c_string(&text),
-        None => ptr::null(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_get_stderr(session: *mut std::ffi::c_void) -> *const c_char {
-    if session.is_null() {
-        return to_c_string("");
-    }
-    let session = unsafe { &mut *(session as *mut ClaudeSession) };
-    let error = session.get_error();
-    to_c_string(&error)
-}
-
-/// Cancel the running session (kill child process).
-/// Does NOT free memory — the background reader thread may still hold the pointer.
-/// Call `rc_claude_free` after the reader thread has finished.
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_cancel(session: *mut std::ffi::c_void) {
-    if !session.is_null() {
-        let session = unsafe { &mut *(session as *mut ClaudeSession) };
-        session.cancel();
-    }
-}
-
-/// Free a Claude session. Must only be called after the reader thread has finished
-/// (i.e., after `rc_claude_next_chunk` returned null).
-#[unsafe(no_mangle)]
-pub extern "C" fn rc_claude_free(session: *mut std::ffi::c_void) {
-    if !session.is_null() {
-        unsafe { drop(Box::from_raw(session as *mut ClaudeSession)) };
-    }
 }

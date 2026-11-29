@@ -13,11 +13,7 @@ use crate::Error;
 pub struct Config {
     pub clipboard_max_items: usize,
     pub clipboard_max_image_items: usize,
-    pub claude_binary: String,
     pub snippets_enabled: bool,
-    /// Master switch for all AI-related features in the UI.
-    /// When false, the launcher hides every AI surface.
-    pub ai_enabled: bool,
 }
 
 impl Default for Config {
@@ -25,9 +21,7 @@ impl Default for Config {
         Self {
             clipboard_max_items: 200,
             clipboard_max_image_items: 50,
-            claude_binary: "claude".to_string(),
             snippets_enabled: true,
-            ai_enabled: true,
         }
     }
 }

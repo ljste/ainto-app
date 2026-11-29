@@ -281,7 +281,7 @@ pub fn get_installed_apps(store_icons: bool) -> Vec<AppEntry> {
 
     let mut apps: Vec<AppEntry> = paths
         .iter()
-        .filter_map(|path| query_app(path, store_icons))
+        .filter_map(|path| objc2::rc::autoreleasepool(|_| query_app(path, store_icons)))
         .collect();
 
     // Dedup by bundle_id: prefer /Applications/ path over build directories

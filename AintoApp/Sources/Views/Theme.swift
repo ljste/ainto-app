@@ -61,7 +61,7 @@ enum Theme {
     static let resultRowHeight: CGFloat = 48
     static let resultListMaxHeight = listHeight(rowHeight: resultRowHeight)
 
-    /// Rows in the lists beside a preview pane (snippets, AI commands).
+    /// Rows in the snippets list beside its preview pane.
     static let listRowHeight: CGFloat = 42
     static let splitListHeight = listHeight(rowHeight: listRowHeight)
     /// The clipboard's NSTableView rows carry the row spacing inside them.
@@ -175,7 +175,7 @@ final class PanelEdgeView: NSView {
 
 /// Glass behind an AppKit window, switching material with the appearance
 /// the same way the SwiftUI panels do.
-final class PanelEffectView: NSVisualEffectView {
+class PanelEffectView: NSVisualEffectView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateMaterial()

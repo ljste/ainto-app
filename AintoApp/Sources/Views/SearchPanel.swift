@@ -6,7 +6,7 @@ import SwiftUI
 /// This allows "paste to frontmost app" to work after selecting a clipboard item.
 @MainActor
 final class SearchPanel: NSPanel {
-    private let hostingView: NSHostingView<MainView>
+    private lazy var launcherView = LauncherView(model: viewModel)
     let viewModel = SearchViewModel()
 
     /// The app that was frontmost before we showed the panel.
@@ -18,15 +18,6 @@ final class SearchPanel: NSPanel {
     private var actionSelectedIndex = 0
 
     init() {
-        let mainView = MainView(viewModel: viewModel)
-        hostingView = NSHostingView(rootView: mainView)
-        // Default sizingOptions (.standardBounds) for correct auto-sizing.
-        // Removing .titled eliminates the title bar constraints that caused
-        // the infinite recursion between updateWindowContentSizeExtremaIfNecessary
-        // and updateConstraints when display configuration changes (macOS 14/15).
-        // The panel's visual appearance is unchanged — SwiftUI provides its own
-        // glassmorphism background via VisualEffectBackground + RoundedRectangle.
-
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.nonactivatingPanel],
@@ -34,7 +25,7 @@ final class SearchPanel: NSPanel {
             defer: false
         )
 
-        self.contentView = hostingView
+        self.contentView = launcherView
         self.level = .floating
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.isMovableByWindowBackground = true
@@ -53,27 +44,27 @@ final class SearchPanel: NSPanel {
         // Accept keyboard input even without activating the app
         self.becomesKeyOnlyIfNeeded = false
 
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        if let contentView = self.contentView {
-            NSLayoutConstraint.activate([
-                hostingView.topAnchor.constraint(equalTo: contentView.topAnchor),
-                hostingView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-                hostingView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-                hostingView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            ])
-        }
+        viewModel.onPageChanged = { [weak self] in self?.displayPage() }
+        viewModel.onSelectQuery = { [weak self] in self?.launcherView.selectQuery() }
 
         // Wire up the paste action
         viewModel.onPasteAndHide = { [weak self] in
             self?.pasteToFrontmostApp()
         }
 
-        // Wire up grab selection for AI commands
-        viewModel.onGrabSelection = { [weak self] completion in
-            self?.grabSelectionFromPreviousApp(completion: completion)
-        }
+    }
 
-        viewModel.loadAISettings()
+    private func displayPage() {
+        if viewModel.page == .main {
+            contentView = launcherView
+            launcherView.update()
+            launcherView.selectQuery()
+        } else if contentView === launcherView {
+            let hosted = NSHostingView(rootView: MainView(viewModel: viewModel))
+            contentView = hosted
+            Theme.shapePanelWindow(hosted, radius: Theme.panelRadius)
+            setContentSize(hosted.fittingSize)
+        }
     }
 
     /// Whether the user has ever positioned the panel manually.
@@ -83,8 +74,7 @@ final class SearchPanel: NSPanel {
         // Remember the currently focused app before showing
         previousApp = NSWorkspace.shared.frontmostApplication
 
-        // Pick up any Settings change to the AI master switch.
-        viewModel.loadAISettings()
+        if viewModel.page == .main { launcherView.update() }
 
         if !hasUserPosition {
             let screen = NSScreen.screens.first(where: {
@@ -102,9 +92,9 @@ final class SearchPanel: NSPanel {
 
         // Do NOT call NSApp.activate — keep the previous app focused
         makeKeyAndOrderFront(nil)
-        viewModel.selectAll()
         // Pick up apps installed/removed since the last time the panel opened.
         viewModel.refreshApps()
+        viewModel.selectAll()
     }
 
     func hidePanel() {
@@ -138,49 +128,6 @@ final class SearchPanel: NSPanel {
         let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
         keyUp?.flags = .maskCommand
         keyUp?.post(tap: .cghidEventTap)
-    }
-
-    /// Hide panel, activate previous app, simulate Cmd+C to grab selection, then call back.
-    func grabSelectionFromPreviousApp(completion: @escaping (String) -> Void) {
-        let pasteboard = NSPasteboard.general
-        let previousContent = pasteboard.string(forType: .string)
-
-        // Hide panel and activate previous app
-        hidePanel()
-        previousApp?.activate()
-
-        // Wait for app activation, then simulate Cmd+C
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            pasteboard.clearContents()
-            self.simulateCopy()
-
-            // Wait for clipboard to update
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                let selection = pasteboard.string(forType: .string) ?? ""
-
-                // Restore previous clipboard content
-                pasteboard.clearContents()
-                if let prev = previousContent {
-                    pasteboard.setString(prev, forType: .string)
-                    pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-                }
-
-                // Re-show panel and call back
-                self.makeKeyAndOrderFront(nil)
-                completion(selection)
-            }
-        }
-    }
-
-    /// Simulate Cmd+C keystroke.
-    private func simulateCopy() {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let cDown = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: true)
-        cDown?.flags = .maskCommand
-        cDown?.post(tap: .cghidEventTap)
-        let cUp = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: false)
-        cUp?.flags = .maskCommand
-        cUp?.post(tap: .cghidEventTap)
     }
 
     // MARK: - Action Panel
@@ -276,6 +223,11 @@ final class SearchPanel: NSPanel {
             let keyCode = Int(event.keyCode)
             let hasCmd = flags.contains(.command)
 
+            if self.viewModel.page == .main,
+               [36, 53, 125, 126].contains(keyCode) || (hasCmd && keyCode == 40) {
+                self.launcherView.finishSearch()
+            }
+
             // Forward standard text editing shortcuts to first responder.
             // NonActivatingPanel doesn't receive Edit menu actions automatically.
             if hasCmd, self.firstResponder is NSTextView {
@@ -337,38 +289,18 @@ final class SearchPanel: NSPanel {
                 }
             }
 
-            // Cmd+Enter — save snippet/AI command form
+            // Cmd+Enter: save snippet form
             if hasCmd && keyCode == 36 {
                 if self.viewModel.isEditingSnippet {
                     self.viewModel.saveEditingSnippet()
                     return nil
                 }
-                if self.viewModel.isEditingAICommand {
-                    self.viewModel.saveEditingAICommand()
-                    return nil
-                }
             }
 
-            // Cmd+C in Claude page — copy last response
-            if hasCmd && keyCode == 8 && self.viewModel.page == .claude { // C key
-                self.viewModel.claudeCopyLastResponse()
-                return nil
-            }
-
-            // Cmd+Enter in Claude page — replace selected text with response
-            if hasCmd && keyCode == 36 && self.viewModel.page == .claude && !self.viewModel.claudeIsStreaming {
-                self.viewModel.replaceSelectedText()
-                return nil
-            }
-
-            // Cmd+N — new snippet/AI command
+            // Cmd+N: new snippet
             if hasCmd && keyCode == 45 { // N key
                 if self.viewModel.page == .snippets && !self.viewModel.isEditingSnippet {
                     self.viewModel.addSnippet()
-                    return nil
-                }
-                if self.viewModel.page == .aiCommands && !self.viewModel.isEditingAICommand {
-                    self.viewModel.addAICommand()
                     return nil
                 }
             }
@@ -382,13 +314,6 @@ final class SearchPanel: NSPanel {
                     }
                     return nil
                 }
-                if self.viewModel.page == .aiCommands && !self.viewModel.isEditingAICommand {
-                    let items = self.viewModel.filteredAICommands
-                    if self.viewModel.aiCommandSelectedIndex < items.count {
-                        self.viewModel.deleteAICommand(id: items[self.viewModel.aiCommandSelectedIndex].id)
-                    }
-                    return nil
-                }
                 if self.viewModel.page == .clipboard {
                     let items = self.viewModel.filteredClipboardItems
                     if self.viewModel.clipboardSelectedIndex < items.count {
@@ -398,22 +323,12 @@ final class SearchPanel: NSPanel {
                 }
             }
 
-            // Cmd+E — edit selected snippet/AI command
+            // Cmd+E: edit selected snippet
             if hasCmd && keyCode == 14 { // E key
                 if self.viewModel.page == .snippets && !self.viewModel.isEditingSnippet {
                     self.viewModel.editSelectedSnippet()
                     return nil
                 }
-                if self.viewModel.page == .aiCommands && !self.viewModel.isEditingAICommand {
-                    self.viewModel.editSelectedAICommand()
-                    return nil
-                }
-            }
-
-            // Tab — toggle search mode (apps ↔ Claude)
-            if keyCode == 48 && !hasCmd && self.viewModel.page == .main { // Tab key
-                self.viewModel.toggleSearchMode()
-                return nil
             }
 
             // Let the IME handle Enter/Escape/arrows while composing
@@ -428,9 +343,6 @@ final class SearchPanel: NSPanel {
             case 53 where self.viewModel.isEditingSnippet: // Escape in snippet edit — cancel
                 self.viewModel.cancelEditingSnippet()
                 return nil
-            case 53 where self.viewModel.isEditingAICommand: // Escape in AI command edit — cancel
-                self.viewModel.cancelEditingAICommand()
-                return nil
             case 125: // Down arrow
                 self.viewModel.moveSelection(by: 1)
                 return nil
@@ -438,14 +350,6 @@ final class SearchPanel: NSPanel {
                 self.viewModel.moveSelection(by: -1)
                 return nil
             case 36: // Enter/Return
-                if self.viewModel.searchMode == .claude && self.viewModel.page == .main {
-                    self.viewModel.claudeAsk()
-                    return nil
-                }
-                if self.viewModel.page == .claude && !self.viewModel.claudeIsStreaming {
-                    self.viewModel.claudeAsk()
-                    return nil
-                }
                 self.viewModel.openSelected()
                 if self.viewModel.page == .main {
                     self.hidePanel()

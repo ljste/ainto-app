@@ -1,7 +1,7 @@
 //! App search engine with fuzzy matching and ranking.
 
 /// A discovered application entry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppEntry {
     pub display_name: String,
     pub search_name: String,       // lowercase, for matching
@@ -12,6 +12,7 @@ pub struct AppEntry {
 }
 
 /// In-memory index of all discovered applications.
+#[derive(PartialEq)]
 pub struct AppIndex {
     apps: Vec<AppEntry>,
 }
@@ -87,7 +88,6 @@ impl AppIndex {
 ///   120 — word-boundary prefix ("vs" → "Visual Studio Code", matches V + S)
 ///   100 — contains as substring ("stack" → "orbstack")
 ///    80 — subsequence match ("os" → "OrbStack")
-///    60 — subsequence on original casing with camelCase bonus ("os" → "OrbStack")
 ///     0 — no match
 fn fuzzy_score(query: &str, search_name: &str, display_name: &str) -> i32 {
     // Exact match
@@ -119,11 +119,6 @@ fn fuzzy_score(query: &str, search_name: &str, display_name: &str) -> i32 {
         return 60 + tightness;
     }
 
-    // CamelCase subsequence: "os" matches "OrbStack" via O + S at case boundaries
-    if camel_case_match(query, display_name) {
-        return 80;
-    }
-
     0
 }
 
@@ -151,61 +146,23 @@ fn is_subsequence(query: &str, target: &str) -> bool {
 /// "vsc" matches "Visual Studio Code" (V, S, C).
 /// "os" matches "Orb Stack" (O, S) — but also handles camelCase.
 fn word_boundary_match(query: &str, display_name: &str) -> bool {
-    let initials: Vec<char> = extract_word_boundaries(display_name);
-    let query_chars: Vec<char> = query.to_lowercase().chars().collect();
-
-    if query_chars.is_empty() || initials.is_empty() {
-        return false;
-    }
-
-    // Check if query is a subsequence of the initials
-    let initials_lower: Vec<char> = initials
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
-    let mut qi = 0;
-    for &ic in &initials_lower {
-        if qi < query_chars.len() && ic == query_chars[qi] {
-            qi += 1;
+    let mut remaining = query.chars();
+    let mut next = remaining.next();
+    let mut previous: Option<char> = None;
+    for ch in display_name.chars() {
+        let boundary = match previous {
+            None | Some(' ' | '-' | '_') => ch.is_alphanumeric(),
+            Some(prev) => prev.is_lowercase() && ch.is_uppercase(),
+        };
+        if boundary && next == ch.to_lowercase().next() {
+            next = remaining.next();
+            if next.is_none() {
+                return true;
+            }
         }
+        previous = Some(ch);
     }
-    qi == query_chars.len()
-}
-
-/// Extract word boundary characters: first char + chars after space/hyphen + uppercase in camelCase.
-/// "OrbStack" → ['O', 'S']
-/// "Visual Studio Code" → ['V', 'S', 'C']
-/// "IntelliJ IDEA" → ['I', 'J', 'I', 'D', 'E', 'A']
-fn extract_word_boundaries(name: &str) -> Vec<char> {
-    let mut boundaries = Vec::new();
-    let chars: Vec<char> = name.chars().collect();
-
-    for (i, &c) in chars.iter().enumerate() {
-        if i == 0 && c.is_alphanumeric() {
-            boundaries.push(c);
-        } else if c.is_uppercase() && i > 0 && chars[i - 1].is_lowercase() {
-            // camelCase boundary: "OrbStack" → S
-            boundaries.push(c);
-        } else if i > 0
-            && (chars[i - 1] == ' ' || chars[i - 1] == '-' || chars[i - 1] == '_')
-            && c.is_alphanumeric()
-        {
-            // Word boundary after separator
-            boundaries.push(c);
-        }
-    }
-    boundaries
-}
-
-/// CamelCase aware subsequence: query chars match at case-change boundaries.
-fn camel_case_match(query: &str, display_name: &str) -> bool {
-    let boundaries = extract_word_boundaries(display_name);
-    let boundary_str: String = boundaries
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
-    let query_lc = query.to_lowercase();
-    is_subsequence(&query_lc, &boundary_str)
+    false
 }
 
 #[cfg(test)]

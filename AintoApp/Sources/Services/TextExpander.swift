@@ -34,8 +34,11 @@ final class TextExpander {
     // MARK: - Public
 
     func start() {
-        // Already running — keep start/stop idempotent so config-driven
-        // toggling can call them freely.
+        loadSnippets()
+        guard !Self.snippetMap.isEmpty else {
+            stop()
+            return
+        }
         guard eventTap == nil else { return }
         guard checkAccessibilityPermission() else {
             print("TextExpander: Accessibility permission not granted")
@@ -43,7 +46,6 @@ final class TextExpander {
             return
         }
 
-        loadSnippets()
         installEventTap()
     }
 
@@ -55,12 +57,8 @@ final class TextExpander {
             CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
         }
         eventTap = nil
+        Self.sharedEventTap = nil
         runLoopSource = nil
-    }
-
-    /// Reload snippets from disk (call after snippet CRUD).
-    func reloadSnippets() {
-        loadSnippets()
     }
 
     // MARK: - Permissions

@@ -2,8 +2,6 @@
 //!
 //! This crate compiles to a static library (.a) linked into the Swift frontend via C ABI FFI.
 
-pub mod ai_commands;
-pub mod claude;
 pub mod clipboard_store;
 pub mod config;
 pub mod discovery;
@@ -29,7 +27,4 @@ pub enum Error {
 
     #[error("HOME directory not found")]
     NoHomeDir,
-
-    #[error("Claude spawn error: {0}")]
-    ClaudeSpawn(String),
 }

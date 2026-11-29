@@ -2,39 +2,6 @@ import AppKit
 import Foundation
 import AintoCore
 
-/// AI command — loaded from ~/.config/ainto/ai-commands.toml
-struct AICommand: Identifiable {
-    var id: String
-    var name: String
-    var icon: String
-    var prompt: String  // {selection} will be replaced with selected text
-
-    static func new() -> AICommand {
-        AICommand(id: UUID().uuidString, name: "", icon: "sparkle", prompt: "{selection}")
-    }
-
-    /// Load all commands from TOML (includes defaults on first run).
-    /// Returns nil when the file exists but could not be read — callers must
-    /// not persist over a file they failed to load.
-    static func loadAll() -> [AICommand]? {
-        guard let cStr = rc_ai_commands_load() else { return nil }
-        let jsonStr = String(cString: cStr)
-        rc_free_string(cStr)
-
-        guard let data = jsonStr.data(using: .utf8),
-              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
-
-        return entries.map { entry in
-            AICommand(
-                id: entry["name"] as? String ?? UUID().uuidString,
-                name: entry["name"] as? String ?? "",
-                icon: entry["icon"] as? String ?? "sparkle",
-                prompt: entry["prompt"] as? String ?? ""
-            )
-        }
-    }
-}
-
 /// Fuzzy match score. Returns 0 if no match.
 /// Higher = better match. Mirrors Rust's fuzzy_score logic.
 func fuzzyScore(_ query: String, _ target: String) -> Int {
@@ -97,40 +64,16 @@ func fuzzyMatch(_ query: String, _ target: String) -> Bool {
     return false
 }
 
-/// Sendable wrapper for UnsafeMutableRawPointer (for passing to Task.detached).
-struct SendablePointer: @unchecked Sendable {
-    let ptr: UnsafeMutableRawPointer
-}
-
-/// A message in the Claude conversation.
-struct ClaudeMessage: Identifiable {
-    let id = UUID()
-    let role: ClaudeRole
-    var text: String
-}
-
-enum ClaudeRole {
-    case user
-    case assistant
-}
-
 /// Active page in the launcher.
 enum LauncherPage: Equatable {
     case main
     case clipboard
     case snippets
-    case aiCommands
-    case claude
-}
-
-enum SearchMode: Equatable {
-    case apps    // default: search apps/commands
-    case claude  // Tab: ask Claude
 }
 
 /// An action available for a search result.
 struct ActionItem: Identifiable {
-    let id = UUID()
+    var id: String { title }
     let title: String
     let icon: String // SF Symbol name
     let shortcut: String? // e.g. "⌘ O" for display
@@ -139,26 +82,14 @@ struct ActionItem: Identifiable {
 }
 
 /// Search result model for the UI.
-struct SearchResult: Identifiable {
-    let id = UUID()
+struct SearchResult {
     let title: String
     let subtitle: String
-    let icon: NSImage?
+    var appPath: String? = nil
     let systemIcon: String? // fallback SF Symbol name
     var score: Int = 0 // higher = better match, used for unified sorting
     let action: () -> Void
     var actions: [ActionItem] = [] // Cmd+K to show
-
-    /// Resolved icon: app icon or SF Symbol fallback
-    var displayIcon: NSImage {
-        if let icon { return icon }
-        if let name = systemIcon,
-           let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
-            return img
-        }
-        return NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil)
-            ?? NSImage()
-    }
 }
 
 /// Clipboard entry decoded from Rust JSON.
@@ -281,16 +212,11 @@ final class SearchViewModel: ObservableObject {
     @Published var query: String = ""
     @Published var results: [SearchResult] = []
     @Published var selectedIndex: Int = 0
-    @Published var shouldSelectAll = false
-    @Published var page: LauncherPage = .main
-    @Published var searchMode: SearchMode = .apps
-
-    // Claude state
-    @Published var claudeMessages: [ClaudeMessage] = []
-    @Published var claudeIsStreaming = false
-    private var claudeSession: UnsafeMutableRawPointer?
-    private var claudeSessionId: String?
-
+    var onSelectQuery: (() -> Void)?
+    var onPageChanged: (() -> Void)?
+    @Published var page: LauncherPage = .main {
+        didSet { if oldValue != page { onPageChanged?() } }
+    }
     // Snippet state.
     // `snippetsLoaded` stays false until the file has been read successfully;
     // it guards saving so an unreadable file is never overwritten with an
@@ -301,21 +227,6 @@ final class SearchViewModel: ObservableObject {
     @Published var snippetFilter: String = ""
     @Published var isEditingSnippet = false
     @Published var editingSnippet: SnippetItem?
-
-    // AI master switch (config: ai_enabled). When false, all AI surfaces
-    // are hidden from the launcher.
-    @Published var aiEnabled: Bool = true
-
-    // Agent CLI binary to spawn for AI sessions (config: claude_binary).
-    var claudeBinary: String = "claude"
-
-    // AI Commands state
-    private var aiCommandsLoaded = false
-    @Published var aiCommands: [AICommand] = []
-    @Published var aiCommandSelectedIndex: Int = 0
-    @Published var aiCommandFilter: String = ""
-    @Published var isEditingAICommand = false
-    @Published var editingAICommand: AICommand?
 
     // Clipboard state
     @Published var clipboardItems: [ClipboardItem] = []
@@ -348,7 +259,11 @@ final class SearchViewModel: ObservableObject {
     @Published var showActionPanel = false
 
     /// Icon cache keyed by app path
-    private var iconCache: [String: NSImage] = [:]
+    private let iconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 32
+        return cache
+    }()
 
 
     /// Callback to hide panel and paste to frontmost app (set by SearchPanel)
@@ -384,29 +299,35 @@ final class SearchViewModel: ObservableObject {
 
     func clearQuery() {
         query = ""
-        results = []
-        selectedIndex = 0
+        performSearch(query: query)
     }
 
     func selectAll() {
-        shouldSelectAll = true
+        if page == .main { onSelectQuery?() }
         // Refresh default results if query is empty
         if query.isEmpty {
             results = buildDefaultResults()
         }
     }
 
-    /// Re-scan installed applications in the background, then refresh the
-    /// visible results. Picks up apps installed (or removed) since launch,
-    /// since `rc_discover_apps` otherwise only runs once at startup.
-    /// Runs off the main thread so panel appearance isn't blocked.
+    private var hasAppIndex = false
+    private var isRefreshingApps = false
+
+    /// Seed before accepting the first query, then refresh off the main thread on reopen.
     func refreshApps() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            if let discovered = rc_discover_apps(false) {
-                rc_free_string(discovered)
-            }
+        if !hasAppIndex {
+            _ = rc_refresh_app_index()
+            hasAppIndex = true
+            return
+        }
+        guard !isRefreshingApps else { return }
+        isRefreshingApps = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let changed = rc_refresh_app_index()
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.page == .main else { return }
+                guard let self else { return }
+                self.isRefreshingApps = false
+                guard changed, self.page == .main else { return }
                 if self.query.isEmpty {
                     self.results = self.buildDefaultResults()
                 } else {
@@ -428,16 +349,6 @@ final class SearchViewModel: ObservableObject {
         focusFilterField()
     }
 
-    func goToAICommands() {
-        page = .aiCommands
-        aiCommandFilter = ""
-        aiCommandSelectedIndex = 0
-        isEditingAICommand = false
-        editingAICommand = nil
-        loadAICommands()
-        focusFilterField()
-    }
-
     func goToClipboard() {
         page = .clipboard
         clipboardFilter = ""
@@ -448,20 +359,8 @@ final class SearchViewModel: ObservableObject {
     }
 
     func goBack() {
-        if page == .claude {
-            claudeCancel()
-            claudeMessages.removeAll()
-            claudeSessionId = nil // start fresh next time
-        }
-        if page == .aiCommands && isEditingAICommand {
-            cancelEditingAICommand()
-            return
-        }
         clipboardFilter = "" // didSet handles cancel + debouncedClipboardFilter
         page = .main
-        searchMode = .apps
-        // TextField is always in the view hierarchy (ZStack), so focus immediately.
-        // selectAll is chained after focus succeeds to avoid race conditions.
         focusFilterField(then: { [weak self] in self?.selectAll() })
     }
 
@@ -470,23 +369,6 @@ final class SearchViewModel: ObservableObject {
     func performSearch(query: String) {
         guard !query.isEmpty else {
             results = buildDefaultResults()
-            selectedIndex = 0
-            return
-        }
-
-        // Check for /cc prefix (Claude Code)
-        if query.hasPrefix("/cc ") {
-            let prompt = String(query.dropFirst(4))
-            results = [
-                SearchResult(
-                    title: "Ask Claude: \(prompt)",
-                    subtitle: "Claude Code",
-                    icon: nil,
-                    systemIcon: "bubble.left.fill"
-                ) { [weak self] in
-                    self?.startClaude(prompt: prompt)
-                }
-            ]
             selectedIndex = 0
             return
         }
@@ -504,11 +386,10 @@ final class SearchViewModel: ObservableObject {
                     let name = entry["display_name"] as? String ?? ""
                     let path = entry["path"] as? String ?? ""
                     let ranking = entry["ranking"] as? Int ?? 0
-                    let icon = self.loadAppIcon(path: path)
                     var result = SearchResult(
                         title: name,
                         subtitle: "Application",
-                        icon: icon,
+                        appPath: path,
                         systemIcon: "app.fill",
                         score: fuzzyScore(query, name) + ranking
                     ) {
@@ -531,7 +412,6 @@ final class SearchViewModel: ObservableObject {
                 return SearchResult(
                     title: snippet.name,
                     subtitle: "Snippet: \(snippet.keyword)",
-                    icon: nil,
                     systemIcon: "doc.text.fill"
                 ) { [weak self] in
                     self?.expandAndPasteSnippet(expansion)
@@ -542,50 +422,10 @@ final class SearchViewModel: ObservableObject {
         var commandResults: [SearchResult] = []
         let q = query.lowercased()
 
-        // AI commands (built-in + custom) — fuzzy match. Hidden entirely when
-        // the AI master switch is off.
-        if aiEnabled {
-            // Rank once per command rather than inside the sort comparator,
-            // which called it O(n log n) times per keystroke.
-            let rankedAICommands = aiCommands
-                .filter { fuzzyMatch(q, $0.name) }
-                .map { (command: $0, rank: self.commandRanking(for: $0.name)) }
-                .sorted { $0.rank > $1.rank }
-            for entry in rankedAICommands.prefix(6) {
-                let command = entry.command
-                let cmdScore = fuzzyScore(q, command.name) + entry.rank
-                var result = SearchResult(
-                    title: command.name,
-                    subtitle: "AI Command",
-                    icon: nil,
-                    systemIcon: command.icon,
-                    score: cmdScore
-                ) { [weak self] in
-                    self?.incrementCommandRanking(command.name)
-                    self?.executeAICommand(command)
-                }
-                result.actions = aiCommandActions(for: command)
-                commandResults.append(result)
-            }
-
-            if fuzzyMatch(q, "ai commands") || fuzzyMatch(q, "manage ai commands") {
-                commandResults.append(SearchResult(
-                    title: "AI Commands",
-                    subtitle: "Manage AI Commands",
-                    icon: nil,
-                    systemIcon: "sparkle",
-                    score: fuzzyScore(q, "AI Commands")
-                ) { [weak self] in
-                    self?.goToAICommands()
-                })
-            }
-        }
-
         if fuzzyMatch(q, "snippets") {
             let r = SearchResult(
                 title: "Snippets",
                 subtitle: "Command",
-                icon: nil,
                 systemIcon: "text.quote",
                 score: fuzzyScore(query, "Snippets") + commandRanking(for: "Snippets")
             ) { [weak self] in
@@ -599,7 +439,6 @@ final class SearchViewModel: ObservableObject {
             let r = SearchResult(
                 title: "Clipboard History",
                 subtitle: "Command",
-                icon: nil,
                 systemIcon: "doc.on.clipboard",
                 score: fuzzyScore(query, "Clipboard History") + commandRanking(for: "Clipboard History")
             ) { [weak self] in
@@ -613,7 +452,6 @@ final class SearchViewModel: ObservableObject {
             commandResults.append(SearchResult(
                 title: "Update Ainto",
                 subtitle: "Version \(version) is available",
-                icon: nil,
                 systemIcon: "arrow.up.circle",
                 score: fuzzyScore(query, "Update Ainto")
             ) { [weak self] in
@@ -638,15 +476,9 @@ final class SearchViewModel: ObservableObject {
             let count = filteredSnippets.count
             guard count > 0 else { return }
             snippetSelectedIndex = max(0, min(snippetSelectedIndex + offset, count - 1))
-        case .aiCommands:
-            let count = filteredAICommands.count
-            guard count > 0 else { return }
-            aiCommandSelectedIndex = max(0, min(aiCommandSelectedIndex + offset, count - 1))
         case .main:
             guard !results.isEmpty else { return }
             selectedIndex = max(0, min(selectedIndex + offset, results.count - 1))
-        case .claude:
-            break // no list navigation in Claude view
         }
     }
 
@@ -656,13 +488,9 @@ final class SearchViewModel: ObservableObject {
             pasteSelectedClipboardItem()
         case .snippets:
             expandSelectedSnippet()
-        case .aiCommands:
-            executeSelectedAICommand()
         case .main:
             guard selectedIndex < results.count else { return }
             results[selectedIndex].action()
-        case .claude:
-            break
         }
     }
 
@@ -892,127 +720,6 @@ final class SearchViewModel: ObservableObject {
         onPasteAndHide?()
     }
 
-    // MARK: - AI Commands
-
-    func loadAICommands() {
-        // Keep saves disabled unless this exact reload succeeded. Otherwise an
-        // external malformed edit could be replaced by stale in-memory data.
-        aiCommandsLoaded = false
-        guard let loaded = AICommand.loadAll() else { return }
-        aiCommands = loaded
-        aiCommandsLoaded = true
-        aiCommandSelectedIndex = 0
-    }
-
-    /// Load AI settings (`ai_enabled` master switch and the agent CLI binary)
-    /// from config.toml. Called at startup and each time the panel opens, so
-    /// changes in Settings take effect the next time the launcher is shown.
-    func loadAISettings() {
-        guard let cStr = rc_config_load() else { return }
-        let jsonStr = String(cString: cStr)
-        rc_free_string(cStr)
-        guard let data = jsonStr.data(using: .utf8),
-              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        aiEnabled = config["ai_enabled"] as? Bool ?? true
-        claudeBinary = (config["claude_binary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
-        exitAISurfacesIfDisabled()
-    }
-
-    /// When AI is disabled, leave any active AI surface (Claude chat or the AI
-    /// Commands page) so the launcher doesn't reopen mid-conversation or stuck
-    /// on a now-hidden page. No-op while AI is enabled.
-    private func exitAISurfacesIfDisabled() {
-        guard !aiEnabled else { return }
-        if page == .claude {
-            claudeCancel()
-            claudeMessages.removeAll()
-            claudeSessionId = nil
-        }
-        if page == .claude || page == .aiCommands {
-            page = .main
-        }
-        searchMode = .apps
-    }
-
-    func saveAICommands() {
-        // Never write over a file we could not read.
-        guard aiCommandsLoaded else { return }
-        let jsonArray: [[String: Any]] = aiCommands.map { cmd in
-            ["name": cmd.name, "icon": cmd.icon, "prompt": cmd.prompt]
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: jsonArray),
-              let jsonStr = String(data: data, encoding: .utf8) else { return }
-        let _ = rc_ai_commands_save(jsonStr)
-    }
-
-    var filteredAICommands: [AICommand] {
-        if aiCommandFilter.isEmpty { return aiCommands }
-        let q = aiCommandFilter.lowercased()
-        return aiCommands.filter { $0.name.lowercased().contains(q) }
-    }
-
-    func addAICommand() {
-        editingAICommand = .new()
-        isEditingAICommand = true
-    }
-
-    func editSelectedAICommand() {
-        let items = filteredAICommands
-        guard aiCommandSelectedIndex < items.count else { return }
-        editingAICommand = items[aiCommandSelectedIndex]
-        isEditingAICommand = true
-    }
-
-    func saveEditingAICommand() {
-        guard let editing = editingAICommand else { return }
-        if let idx = aiCommands.firstIndex(where: { $0.id == editing.id }) {
-            aiCommands[idx] = editing
-        } else {
-            aiCommands.append(editing)
-        }
-        // Update id to match name (used as stable identifier)
-        if let idx = aiCommands.firstIndex(where: { $0.id == editing.id }) {
-            aiCommands[idx].id = editing.name
-        }
-        saveAICommands()
-        isEditingAICommand = false
-        editingAICommand = nil
-        focusFilterField()
-    }
-
-    func cancelEditingAICommand() {
-        isEditingAICommand = false
-        editingAICommand = nil
-        focusFilterField()
-    }
-
-    func deleteAICommand(id: String) {
-        aiCommands.removeAll { $0.id == id }
-        saveAICommands()
-        if aiCommandSelectedIndex >= filteredAICommands.count {
-            aiCommandSelectedIndex = max(0, filteredAICommands.count - 1)
-        }
-    }
-
-    private func aiCommandActions(for command: AICommand) -> [ActionItem] {
-        [
-            ActionItem(title: "Edit", icon: "pencil", shortcut: nil, keepPanel: true) { [weak self] in
-                self?.goToAICommands()
-                if let idx = self?.aiCommands.firstIndex(where: { $0.id == command.id }) {
-                    self?.aiCommandSelectedIndex = idx
-                    self?.editSelectedAICommand()
-                }
-            },
-        ]
-    }
-
-    func executeSelectedAICommand() {
-        let items = filteredAICommands
-        guard aiCommandSelectedIndex < items.count else { return }
-        let command = items[aiCommandSelectedIndex]
-        executeAICommand(command)
-    }
-
     // MARK: - Action Panel
 
     /// Get actions for the currently selected result.
@@ -1077,11 +784,10 @@ final class SearchViewModel: ObservableObject {
                 for entry in entries {
                     let name = entry["display_name"] as? String ?? ""
                     let path = entry["path"] as? String ?? ""
-                    let icon = self.loadAppIcon(path: path)
                     var result = SearchResult(
                         title: name,
                         subtitle: "Application",
-                        icon: icon,
+                        appPath: path,
                         systemIcon: "app.fill"
                     ) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
@@ -1097,201 +803,16 @@ final class SearchViewModel: ObservableObject {
         results.append(SearchResult(
             title: "Clipboard History",
             subtitle: "Command",
-            icon: nil,
             systemIcon: "doc.on.clipboard"
         ) { [weak self] in self?.goToClipboard() })
 
         results.append(SearchResult(
             title: "Snippets",
             subtitle: "Command",
-            icon: nil,
             systemIcon: "text.quote"
         ) { [weak self] in self?.goToSnippets() })
 
-        // AI surfaces — hidden entirely when the AI master switch is off.
-        if aiEnabled {
-            results.append(SearchResult(
-                title: "AI Commands",
-                subtitle: "Command",
-                icon: nil,
-                systemIcon: "sparkle"
-            ) { [weak self] in self?.goToAICommands() })
-
-            // AI Commands — sorted by usage, top 4
-            let sorted = aiCommands
-                .map { (command: $0, rank: commandRanking(for: $0.name)) }
-                .sorted { $0.rank > $1.rank }
-            for entry in sorted.prefix(4) {
-                let command = entry.command
-                var result = SearchResult(
-                    title: command.name,
-                    subtitle: "AI Command",
-                    icon: nil,
-                    systemIcon: command.icon
-                ) { [weak self] in
-                    self?.incrementCommandRanking(command.name)
-                    self?.executeAICommand(command)
-                }
-                result.actions = aiCommandActions(for: command)
-                results.append(result)
-            }
-        }
-
         return results
-    }
-
-    // MARK: - AI Commands
-
-    /// Callback to grab selection from previous app (set by SearchPanel)
-    var onGrabSelection: ((@escaping (String) -> Void) -> Void)?
-
-    func executeAICommand(_ command: AICommand) {
-        // Ask the panel to hide, grab selection from previous app, then proceed
-        onGrabSelection? { [weak self] selectedText in
-            guard let self else { return }
-
-            guard !selectedText.isEmpty else {
-                self.searchMode = .claude
-                self.claudeMessages.append(ClaudeMessage(role: .assistant, text: "Please select some text in another app first, then try this command again."))
-                self.page = .claude
-                return
-            }
-
-            let prompt = command.prompt.replacingOccurrences(of: "{selection}", with: selectedText)
-            self.searchMode = .claude
-            self.query = prompt
-            self.claudeAsk()
-        }
-    }
-
-    // MARK: - Claude
-
-    func toggleSearchMode() {
-        // Claude mode is an AI surface — disabled when the master switch is off.
-        guard aiEnabled else { return }
-        if searchMode == .apps {
-            searchMode = .claude
-            results = []
-        } else {
-            searchMode = .apps
-            claudeCancel()
-            performSearch(query: query)
-        }
-    }
-
-    func claudeAsk() {
-        guard aiEnabled else { return }
-        guard !query.isEmpty else { return }
-        let prompt = query
-
-        // Add user message
-        claudeMessages.append(ClaudeMessage(role: .user, text: prompt))
-
-        // Add empty assistant message (will be filled by streaming)
-        claudeMessages.append(ClaudeMessage(role: .assistant, text: ""))
-
-        // Switch to Claude page
-        page = .claude
-        claudeIsStreaming = true
-        query = ""
-
-        // Start session via Rust FFI
-        // Only resume if we're on the Claude page already (continuing a conversation)
-        let resumeId = (page == .claude) ? claudeSessionId : nil
-        guard let session = rc_claude_start(prompt, claudeBinary, resumeId) else {
-            // Update last message with error
-            if let lastIdx = claudeMessages.indices.last {
-                claudeMessages[lastIdx].text = "Error: Could not start AI session. Is `\(claudeBinary)` installed?"
-            }
-            claudeIsStreaming = false
-            return
-        }
-        claudeSession = session
-
-        // Stream chunks in background (blocking reads on detached thread)
-        let sendablePtr = SendablePointer(ptr: session)
-        Task.detached {
-            let ptr = sendablePtr.ptr
-            var gotAnyText = false
-            while true {
-                guard let cStr = rc_claude_next_chunk(ptr) else {
-                    // Stream done — capture session_id for resume
-                    if let sidStr = rc_claude_get_session_id(ptr) {
-                        let sid = String(cString: sidStr)
-                        rc_free_string(sidStr)
-                        await MainActor.run { [weak self] in
-                            self?.claudeSessionId = sid
-                        }
-                    }
-
-                    // If no text was received, show error
-                    if !gotAnyText {
-                        var errorMsg = "Claude process ended without output."
-                        if let errStr = rc_claude_get_stderr(ptr) {
-                            let stderr = String(cString: errStr)
-                            rc_free_string(errStr)
-                            if !stderr.isEmpty {
-                                errorMsg = stderr
-                            }
-                        }
-                        await MainActor.run { [weak self] in
-                            guard let self else { return }
-                            if let lastIdx = self.claudeMessages.indices.last {
-                                self.claudeMessages[lastIdx].text = errorMsg
-                            }
-                            self.claudeSessionId = nil
-                        }
-                    }
-                    await MainActor.run { [weak self] in
-                        self?.claudeIsStreaming = false
-                        self?.claudeSession = nil
-                    }
-                    rc_claude_free(ptr)
-                    break
-                }
-
-                let chunk = String(cString: cStr)
-                rc_free_string(cStr)
-                gotAnyText = true
-
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if let lastIdx = self.claudeMessages.indices.last {
-                        self.claudeMessages[lastIdx].text += chunk
-                    }
-                }
-            }
-        }
-    }
-
-    func claudeCancel() {
-        if let session = claudeSession {
-            rc_claude_cancel(session)
-            // Don't free here — background reader thread still holds the pointer.
-            // It will be freed when rc_claude_next_chunk returns nil.
-            claudeSession = nil
-        }
-        claudeIsStreaming = false
-    }
-
-    /// Replace the selected text in the previous app with the last Claude response.
-    func replaceSelectedText() {
-        guard let lastResponse = claudeMessages.last(where: { $0.role == .assistant }),
-              !lastResponse.text.isEmpty else { return }
-
-        // Write response to clipboard
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lastResponse.text, forType: .string)
-
-        // Hide panel and paste into previous app
-        onPasteAndHide?()
-    }
-
-    func claudeCopyLastResponse() {
-        if let last = claudeMessages.last(where: { $0.role == .assistant }) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(last.text, forType: .string)
-        }
     }
 
     // MARK: - Command Ranking
@@ -1343,19 +864,16 @@ final class SearchViewModel: ObservableObject {
 
     // MARK: - Private
 
-    private func loadAppIcon(path: String) -> NSImage? {
-        if let cached = iconCache[path] {
+    func icon(for result: SearchResult) -> NSImage? {
+        guard let path = result.appPath else {
+            return NSImage(systemSymbolName: result.systemIcon ?? "app.fill", accessibilityDescription: nil)
+        }
+        if let cached = iconCache.object(forKey: path as NSString) {
             return cached
         }
         let icon = NSWorkspace.shared.icon(forFile: path)
         icon.size = NSSize(width: 32, height: 32)
-        iconCache[path] = icon
+        iconCache.setObject(icon, forKey: path as NSString)
         return icon
-    }
-
-    private func startClaude(prompt: String) {
-        query = prompt
-        searchMode = .claude
-        claudeAsk()
     }
 }

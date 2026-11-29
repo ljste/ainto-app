@@ -11,8 +11,6 @@ struct SettingsView: View {
     @State private var clipboardMaxItems: Int = 200
     @State private var clipboardMaxImageItems: Int = 50
     @State private var clipboardImagePath: String = "~/.config/ainto/clipboard"
-    @State private var claudeBinary: String = "claude"
-    @State private var aiEnabled: Bool = true
     @State private var snippetsEnabled: Bool = true
     @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
     @State private var selectedHotkey: String = "⌘ ⇧ Space"
@@ -24,7 +22,6 @@ struct SettingsView: View {
     enum SettingsSection: String, CaseIterable {
         case general = "General"
         case clipboard = "Clipboard"
-        case ai = "AI"
         case snippets = "Snippets"
         case data = "Data"
         case about = "About"
@@ -33,7 +30,6 @@ struct SettingsView: View {
             switch self {
             case .general: return "gearshape"
             case .clipboard: return "doc.on.clipboard"
-            case .ai: return "sparkle"
             case .snippets: return "text.quote"
             case .data: return "folder"
             case .about: return "info.circle"
@@ -66,7 +62,6 @@ struct SettingsView: View {
                     switch selectedSection {
                     case .general: generalSection
                     case .clipboard: clipboardSection
-                    case .ai: aiSection
                     case .snippets: snippetsSection
                     case .data: dataSection
                     case .about: aboutSection
@@ -84,8 +79,6 @@ struct SettingsView: View {
         }
         .onChange(of: clipboardMaxItems) { _, _ in saveConfig(); applyClipboardLimits() }
         .onChange(of: clipboardMaxImageItems) { _, _ in saveConfig(); applyClipboardLimits() }
-        .onChange(of: claudeBinary) { _, _ in saveConfig() }
-        .onChange(of: aiEnabled) { _, _ in saveConfig() }
         .onChange(of: snippetsEnabled) { _, _ in saveConfig() }
         .alert("Reset Rankings", isPresented: $showResetConfirm) {
             Button("Cancel", role: .cancel) {}
@@ -203,89 +196,6 @@ struct SettingsView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.tertiary)
                 .padding(.leading, 4)
-        }
-    }
-
-    // MARK: - AI
-
-    private var aiSection: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            SectionHeader(title: "AI", icon: "sparkle")
-
-            SettingsCard {
-                SettingsRow(label: "Enabled") {
-                    Toggle("", isOn: $aiEnabled).labelsHidden().toggleStyle(.switch)
-                }
-            }
-
-            Text("Hides every AI feature in the launcher when off, including AI Commands and Claude mode.")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 4)
-
-            if aiEnabled {
-                // Claude Code subsection
-                HStack(spacing: 6) {
-                    ClaudeIcon(size: 14)
-                    Text("Claude Code")
-                        .font(.system(size: 15, weight: .medium))
-                }
-                .padding(.top, 8)
-
-                SettingsCard {
-                    SettingsRow(label: "Binary path") {
-                        TextField("claude", text: $claudeBinary)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.06))
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                            .frame(maxWidth: 220)
-                    }
-                }
-
-                Text("Press Tab in the launcher to switch to Claude mode.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-                    .padding(.leading, 4)
-
-                // AI Commands subsection
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                    Text("AI Commands")
-                        .font(.system(size: 15, weight: .medium))
-                }
-                .padding(.top, 8)
-
-                SettingsCard {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("ai-commands.toml")
-                                .font(.system(size: 13))
-                            Text("Add, remove, or modify AI commands")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Button("Edit") {
-                            let _ = rc_ai_commands_load()
-                            let path = ("~/.config/ainto/ai-commands.toml" as NSString).expandingTildeInPath
-                            NSWorkspace.shared.open(URL(fileURLWithPath: path))
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13))
-                        .foregroundColor(.accentColor)
-                    }
-                }
-
-                Text("Use {selection} as placeholder for selected text in prompts.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-                    .padding(.leading, 4)
-            }
         }
     }
 
@@ -414,8 +324,14 @@ struct SettingsView: View {
                 AboutButton(title: "ainto.app", icon: "globe") {
                     NSWorkspace.shared.open(URL(string: "https://ainto.app")!)
                 }
-                AboutButton(title: "Check for Updates", icon: "arrow.triangle.2.circlepath") {
-                    (NSApp.delegate as? AppDelegate)?.updater?.checkForUpdates()
+                if let updater = (NSApp.delegate as? AppDelegate)?.updater {
+                    AboutButton(title: "Check for Updates", icon: "arrow.triangle.2.circlepath") {
+                        updater.checkForUpdates()
+                    }
+                } else {
+                    AboutButton(title: "View Fork", icon: "arrow.up.right") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/ljste/ainto-app")!)
+                    }
                 }
             }
 
@@ -492,8 +408,6 @@ struct SettingsView: View {
 
         clipboardMaxItems = config["clipboard_max_items"] as? Int ?? 200
         clipboardMaxImageItems = config["clipboard_max_image_items"] as? Int ?? 50
-        claudeBinary = config["claude_binary"] as? String ?? "claude"
-        aiEnabled = config["ai_enabled"] as? Bool ?? true
         snippetsEnabled = config["snippets_enabled"] as? Bool ?? true
         hasLoaded = true
     }
@@ -503,8 +417,6 @@ struct SettingsView: View {
         let config: [String: Any] = [
             "clipboard_max_items": clipboardMaxItems,
             "clipboard_max_image_items": clipboardMaxImageItems,
-            "claude_binary": claudeBinary,
-            "ai_enabled": aiEnabled,
             "snippets_enabled": snippetsEnabled,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: config),

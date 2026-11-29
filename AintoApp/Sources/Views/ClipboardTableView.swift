@@ -156,7 +156,7 @@ struct ClipboardTableView: NSViewRepresentable {
             let visible = tableView.rows(in: tableView.visibleRect)
             guard visible.length > 0 else { return }
             for r in visible.location..<(visible.location + visible.length) {
-                guard let cell = tableView.view(atColumn: 0, row: r, makeIfNecessary: false) as? ClipboardCellView else { continue }
+                guard let cell = tableView.view(atColumn: 0, row: r, makeIfNecessary: false) as? LauncherCellView else { continue }
                 cell.updateHighlight(isSelected: r == selectedRow)
             }
         }
@@ -174,10 +174,10 @@ struct ClipboardTableView: NSViewRepresentable {
             suppressSelectionCallback = false
 
             // Update highlight only, no reloadData (avoids displayImage I/O)
-            if let cell = tableView.view(atColumn: 0, row: previousRow, makeIfNecessary: false) as? ClipboardCellView {
+            if let cell = tableView.view(atColumn: 0, row: previousRow, makeIfNecessary: false) as? LauncherCellView {
                 cell.updateHighlight(isSelected: false)
             }
-            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ClipboardCellView {
+            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? LauncherCellView {
                 cell.updateHighlight(isSelected: true)
             }
 
@@ -234,11 +234,11 @@ struct ClipboardTableView: NSViewRepresentable {
 
         private func makeItemView(item: ClipboardItem, isSelected: Bool, tableView: NSTableView) -> NSView {
             let id = NSUserInterfaceItemIdentifier("clipItem")
-            let cell: ClipboardCellView
-            if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? ClipboardCellView {
+            let cell: LauncherCellView
+            if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? LauncherCellView {
                 cell = reused
             } else {
-                cell = ClipboardCellView()
+                cell = LauncherCellView()
                 cell.identifier = id
             }
             cell.configure(item: item, isSelected: isSelected)
@@ -251,7 +251,7 @@ struct ClipboardTableView: NSViewRepresentable {
 
 /// AppKit cell view with icon, title, subtitle — matches the SwiftUI ClipboardItemRow layout.
 @MainActor
-final class ClipboardCellView: NSView {
+final class LauncherCellView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
@@ -320,27 +320,23 @@ final class ClipboardCellView: NSView {
     private var isSymbolIcon = false
 
     func configure(item: ClipboardItem, isSelected: Bool) {
-        // Icon (expensive — reads from disk)
-        if let img = item.displayImage {
-            iconView.image = img
-            iconView.contentTintColor = nil
-            isSymbolIcon = false
-        } else {
-            iconView.image = NSImage(systemSymbolName: item.iconName, accessibilityDescription: nil)
-            isSymbolIcon = true
-        }
-
-        // Title
-        titleLabel.stringValue = item.displayTitle
-
-        // Subtitle
+        let image = item.displayImage
         var subtitle = item.relativeTime
         if let app = item.sourceApp {
             let appName = app.components(separatedBy: ".").last ?? app
             subtitle += "  \(appName)"
         }
-        subtitleLabel.stringValue = subtitle
+        configure(title: item.displayTitle, subtitle: subtitle,
+                  image: image ?? NSImage(systemSymbolName: item.iconName, accessibilityDescription: nil),
+                  isSymbol: image == nil, isSelected: isSelected)
+    }
 
+    func configure(title: String, subtitle: String, image: NSImage?, isSymbol: Bool, isSelected: Bool) {
+        iconView.image = image
+        iconView.contentTintColor = isSymbol ? .secondaryLabelColor : nil
+        isSymbolIcon = isSymbol
+        titleLabel.stringValue = title
+        subtitleLabel.stringValue = subtitle
         updateHighlight(isSelected: isSelected)
     }
 
