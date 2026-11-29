@@ -30,6 +30,8 @@
 | **剪貼簿歷史** | 持久化的歷史記錄，支援文字、圖片與檔案 |
 | **文字片段** | 在任何 app 中展開文字，支援動態佔位符（`{date}`、`{clipboard}`、`{time}`、`{uuid}`） |
 
+在啟動器中按下 **Command + 逗號** 即可開啟設定，也可以從設定中結束 Ainto。
+
 ## 技術架構
 
 Ainto 是一個原生 macOS 應用程式，以 AppKit + SwiftUI 為前端，底層是 Rust 核心，兩者透過 C ABI 橋接。沒有 Electron，也沒有 web view。

@@ -148,9 +148,6 @@ struct ClipboardTableView: NSViewRepresentable {
             parent.onSelectionChanged?(row)
         }
 
-        /// Repaint the custom highlight on the visible cells so exactly the
-        /// selected row is highlighted. Touches only on-screen cells and never
-        /// reloads (which would re-read the icon from disk).
         private func refreshVisibleHighlights(selectedRow: Int) {
             guard let tableView else { return }
             let visible = tableView.rows(in: tableView.visibleRect)
@@ -173,7 +170,6 @@ struct ClipboardTableView: NSViewRepresentable {
             scrollToKeepVisible(row)
             suppressSelectionCallback = false
 
-            // Update highlight only, no reloadData (avoids displayImage I/O)
             if let cell = tableView.view(atColumn: 0, row: previousRow, makeIfNecessary: false) as? LauncherCellView {
                 cell.updateHighlight(isSelected: false)
             }
@@ -249,10 +245,9 @@ struct ClipboardTableView: NSViewRepresentable {
 
 // MARK: - Cell View
 
-/// AppKit cell view with icon, title, subtitle — matches the SwiftUI ClipboardItemRow layout.
+/// Shared text row for launcher results and clipboard history.
 @MainActor
 final class LauncherCellView: NSView {
-    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let backgroundBox = NSBox()
@@ -276,13 +271,6 @@ final class LauncherCellView: NSView {
         backgroundBox.translatesAutoresizingMaskIntoConstraints = false
         addSubview(backgroundBox)
 
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.wantsLayer = true
-        iconView.layer?.cornerRadius = 4
-        iconView.layer?.masksToBounds = true
-        addSubview(iconView)
-
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
@@ -301,12 +289,7 @@ final class LauncherCellView: NSView {
             backgroundBox.topAnchor.constraint(equalTo: topAnchor, constant: 1),
             backgroundBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
 
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.rowInset + 10),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 28),
-            iconView.heightAnchor.constraint(equalToConstant: 28),
-
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.rowInset + 10),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
 
@@ -316,36 +299,22 @@ final class LauncherCellView: NSView {
         ])
     }
 
-    /// Whether the current icon is an SF Symbol (needs tint update on highlight change).
-    private var isSymbolIcon = false
-
     func configure(item: ClipboardItem, isSelected: Bool) {
-        let image = item.displayImage
         var subtitle = item.relativeTime
         if let app = item.sourceApp {
             let appName = app.components(separatedBy: ".").last ?? app
             subtitle += "  \(appName)"
         }
-        configure(title: item.displayTitle, subtitle: subtitle,
-                  image: image ?? NSImage(systemSymbolName: item.iconName, accessibilityDescription: nil),
-                  isSymbol: image == nil, isSelected: isSelected)
+        configure(title: item.displayTitle, subtitle: subtitle, isSelected: isSelected)
     }
 
-    func configure(title: String, subtitle: String, image: NSImage?, isSymbol: Bool, isSelected: Bool) {
-        iconView.image = image
-        iconView.contentTintColor = isSymbol ? .secondaryLabelColor : nil
-        isSymbolIcon = isSymbol
+    func configure(title: String, subtitle: String, isSelected: Bool) {
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle
         updateHighlight(isSelected: isSelected)
     }
 
-    /// Updates only colors and the highlight, never the image. Matches the SwiftUI
-    /// `SelectionBackground` in Theme.swift.
     func updateHighlight(isSelected: Bool) {
-        if isSymbolIcon {
-            iconView.contentTintColor = .secondaryLabelColor
-        }
         titleLabel.textColor = .labelColor
         subtitleLabel.textColor = .secondaryLabelColor
         backgroundBox.fillColor = isSelected ? Theme.nsSelectionFill : .clear

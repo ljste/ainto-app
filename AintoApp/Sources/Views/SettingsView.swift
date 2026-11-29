@@ -142,6 +142,8 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            Button("Quit Ainto") { NSApp.terminate(nil) }
         }
     }
 

@@ -5,7 +5,6 @@ import Combine
 final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let model: SearchViewModel
     private let queryField = NSTextField()
-    private let searchIcon = NSImageView()
     private let footer = NSTextField(labelWithString: "")
     private let hints = NSTextField(labelWithString: "")
     private let updateButton = NSButton()
@@ -27,7 +26,6 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         queryField.focusRingType = .none
         queryField.font = .systemFont(ofSize: 18)
         queryField.placeholderString = "Search..."
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         queryField.delegate = self
         queryField.setAccessibilityLabel("Search")
         for label in [footer, hints] {
@@ -60,7 +58,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         scroll.scrollerStyle = .overlay
         scroll.documentView = table
 
-        for child in [searchIcon, queryField, scroll, footer, hints, updateButton] as [NSView] {
+        for child in [queryField, scroll, footer, hints, updateButton] as [NSView] {
             addSubview(child)
         }
         model.$results.sink { [weak self] _ in self?.rowsChanged = true }.store(in: &subscriptions)
@@ -136,6 +134,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         if !model.currentActions.isEmpty { shortcuts.append("⌘ K  actions") }
         if hasRows { shortcuts.append("↑ ↓  navigate     ↵  open") }
         if !model.query.isEmpty { shortcuts.append("esc  clear") }
+        shortcuts.append("⌘ ,  settings")
         hints.stringValue = shortcuts.joined(separator: "     ")
         needsLayout = true
     }
@@ -144,8 +143,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         super.layout()
         let top = bounds.height - Theme.searchBarHeight
         let width = bounds.width
-        searchIcon.frame = NSRect(x: 20, y: top + 15, width: 22, height: 22)
-        queryField.frame = NSRect(x: 56, y: top + 13, width: max(0, width - 76), height: 26)
+        queryField.frame = NSRect(x: 20, y: top + 13, width: max(0, width - 40), height: 26)
         scroll.frame = NSRect(x: 0, y: 48, width: width, height: max(0, top - 58))
         footer.frame = NSRect(x: 20, y: 11, width: 150, height: 16)
         updateButton.frame = NSRect(x: 12, y: 7, width: 175, height: 24)
@@ -160,8 +158,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         let cell = table.makeView(withIdentifier: identifier, owner: self) as? LauncherCellView ?? LauncherCellView()
         cell.identifier = identifier
         let result = model.results[row]
-        cell.configure(title: result.title, subtitle: result.subtitle, image: model.icon(for: result),
-                       isSymbol: result.appPath == nil, isSelected: row == model.selectedIndex)
+        cell.configure(title: result.title, subtitle: result.subtitle, isSelected: row == model.selectedIndex)
         return cell
     }
 
@@ -192,7 +189,6 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         for action in model.results[row].actions {
             let item = NSMenuItem(title: action.title, action: #selector(runAction(_:)), keyEquivalent: "")
             item.target = self
-            item.image = NSImage(systemSymbolName: action.icon, accessibilityDescription: nil)
             item.representedObject = action
             menu.addItem(item)
         }

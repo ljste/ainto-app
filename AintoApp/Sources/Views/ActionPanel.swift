@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Floating action panel — triggered by Cmd+K on a search result.
+/// Actions for the selected search result.
 struct ActionPanelView: View {
     let title: String
     let actions: [ActionItem]
@@ -64,11 +64,6 @@ struct ActionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: action.icon)
-                .font(.system(size: 12))
-                .frame(width: 16)
-                .foregroundStyle(.secondary)
-
             Text(action.title)
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)

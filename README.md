@@ -30,6 +30,8 @@
 | **Clipboard History** | Persistent history with text, image, and file support |
 | **Snippets** | Text expansion in any app with dynamic placeholders (`{date}`, `{clipboard}`, `{time}`, `{uuid}`) |
 
+Press **Command + Comma** in the launcher to open Settings. You can quit Ainto from there.
+
 ## Under the hood
 
 Ainto is a native macOS app: an AppKit + SwiftUI front end over a Rust core, bridged through a C ABI. No Electron, no web view.

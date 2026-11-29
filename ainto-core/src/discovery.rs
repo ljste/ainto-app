@@ -15,12 +15,7 @@ use std::{
     sync::LazyLock,
 };
 
-use objc2::Message;
-use objc2::rc::Retained;
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSImageRep, NSWorkspace};
-use objc2_foundation::{
-    NSBundle, NSData, NSDictionary, NSNumber, NSSize, NSString, NSURL, ns_string,
-};
+use objc2_foundation::{NSBundle, NSNumber, NSString, NSURL, ns_string};
 
 use crate::search::AppEntry;
 
@@ -176,7 +171,7 @@ fn is_helper_location(path: &Path) -> bool {
 }
 
 /// Extract app metadata from a bundle path.
-fn query_app(path: &Path, store_icons: bool) -> Option<AppEntry> {
+fn query_app(path: &Path) -> Option<AppEntry> {
     if is_nested_inside_another_app(path) || is_helper_location(path) {
         return None;
     }
@@ -243,12 +238,6 @@ fn query_app(path: &Path, store_icons: bool) -> Option<AppEntry> {
         .or_else(|| get_string(ns_string!("CFBundleName")))
         .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
 
-    let icon_png = if store_icons {
-        icon_of_path(path.to_str().unwrap_or(""))
-    } else {
-        None
-    };
-
     let bundle_id = get_string(ns_string!("CFBundleIdentifier"));
 
     Some(AppEntry {
@@ -256,13 +245,12 @@ fn query_app(path: &Path, store_icons: bool) -> Option<AppEntry> {
         search_name: name.to_lowercase(),
         path: path.to_string_lossy().into_owned(),
         bundle_id,
-        icon_png,
         ranking: 0,
     })
 }
 
 /// Get all installed applications.
-pub fn get_installed_apps(store_icons: bool) -> Vec<AppEntry> {
+pub fn get_installed_apps() -> Vec<AppEntry> {
     let paths = registered_app_urls().unwrap_or_else(|| {
         // Fallback: scan known directories
         let mut paths = Vec::new();
@@ -281,7 +269,7 @@ pub fn get_installed_apps(store_icons: bool) -> Vec<AppEntry> {
 
     let mut apps: Vec<AppEntry> = paths
         .iter()
-        .filter_map(|path| objc2::rc::autoreleasepool(|_| query_app(path, store_icons)))
+        .filter_map(|path| objc2::rc::autoreleasepool(|_| query_app(path)))
         .collect();
 
     // Dedup by bundle_id: prefer /Applications/ path over build directories
@@ -301,70 +289,4 @@ pub fn get_installed_apps(store_icons: bool) -> Vec<AppEntry> {
     });
 
     apps
-}
-
-/// Extract app icon as PNG bytes.
-pub fn icon_of_path(path: &str) -> Option<Vec<u8>> {
-    objc2::rc::autoreleasepool(|_| -> Option<Vec<u8>> {
-        let path_ns = NSString::from_str(path);
-        let image = NSWorkspace::sharedWorkspace().iconForFile(&path_ns);
-        let target: f64 = 256.0;
-
-        let png_data: Retained<NSData> = (|| -> Option<_> {
-            unsafe {
-                let mut best_rep = None::<Retained<NSImageRep>>;
-                let mut best_w = 0.0;
-                let mut best_h = 0.0;
-                let mut largest_rep = None::<Retained<NSImageRep>>;
-                let mut largest_area = 0.0;
-                let mut largest_w = 0.0;
-                let mut largest_h = 0.0;
-
-                for rep in image.representations().iter() {
-                    let s = rep.size();
-                    let (w, h) = (s.width, s.height);
-                    let area = w * h;
-
-                    if area > largest_area {
-                        largest_area = area;
-                        largest_rep = Some(rep.retain());
-                        largest_w = w;
-                        largest_h = h;
-                    }
-
-                    if w >= target && h >= target {
-                        let best_area = best_w * best_h;
-                        if best_rep.is_none() || area < best_area {
-                            best_rep = Some(rep.retain());
-                            best_w = w;
-                            best_h = h;
-                        }
-                    }
-                }
-
-                let (rep, out_w, out_h) = if let Some(rep) = best_rep {
-                    (rep, target, target)
-                } else {
-                    (largest_rep?, largest_w, largest_h)
-                };
-
-                let new_image = NSImage::imageWithSize_flipped_drawingHandler(
-                    NSSize::new(out_w, out_h),
-                    false,
-                    &block2::RcBlock::new(move |rect| {
-                        rep.drawInRect(rect);
-                        true.into()
-                    }),
-                );
-
-                NSBitmapImageRep::imageRepWithData(&*new_image.TIFFRepresentation()?)?
-                    .representationUsingType_properties(
-                        NSBitmapImageFileType::PNG,
-                        &NSDictionary::new(),
-                    )
-            }
-        })()?;
-
-        Some(png_data.to_vec())
-    })
 }

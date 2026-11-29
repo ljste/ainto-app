@@ -8,6 +8,7 @@ import SwiftUI
 final class SearchPanel: NSPanel {
     private lazy var launcherView = LauncherView(model: viewModel)
     let viewModel = SearchViewModel()
+    private let openSettings: () -> Void
 
     /// The app that was frontmost before we showed the panel.
     private var previousApp: NSRunningApplication?
@@ -17,7 +18,8 @@ final class SearchPanel: NSPanel {
     private var actionHosting: NSHostingView<ActionPanelView>?
     private var actionSelectedIndex = 0
 
-    init() {
+    init(openSettings: @escaping () -> Void) {
+        self.openSettings = openSettings
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.nonactivatingPanel],
@@ -222,6 +224,12 @@ final class SearchPanel: NSPanel {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let keyCode = Int(event.keyCode)
             let hasCmd = flags.contains(.command)
+
+            if flags.intersection([.command, .shift, .option, .control]) == .command,
+               event.charactersIgnoringModifiers == "," {
+                self.openSettings()
+                return nil
+            }
 
             if self.viewModel.page == .main,
                [36, 53, 125, 126].contains(keyCode) || (hasCmd && keyCode == 40) {

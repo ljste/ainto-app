@@ -75,7 +75,6 @@ enum LauncherPage: Equatable {
 struct ActionItem: Identifiable {
     var id: String { title }
     let title: String
-    let icon: String // SF Symbol name
     let shortcut: String? // e.g. "⌘ O" for display
     var keepPanel: Bool = false // true = don't hide panel after action (for navigation)
     let action: () -> Void
@@ -85,8 +84,6 @@ struct ActionItem: Identifiable {
 struct SearchResult {
     let title: String
     let subtitle: String
-    var appPath: String? = nil
-    let systemIcon: String? // fallback SF Symbol name
     var score: Int = 0 // higher = better match, used for unified sorting
     let action: () -> Void
     var actions: [ActionItem] = [] // Cmd+K to show
@@ -136,14 +133,6 @@ struct ClipboardItem: Identifiable {
         return String(text[start..<end])
     }
 
-    var iconName: String {
-        switch contentType {
-        case "image": return "photo"
-        case "file": return "doc.fill"
-        default: return "doc.text"
-        }
-    }
-
     var contentTypeLabel: String {
         switch contentType {
         case "image": return "Image"
@@ -173,24 +162,6 @@ struct ClipboardItem: Identifiable {
         let dir = String(cString: cStr)
         rc_free_string(cStr)
         return (dir as NSString).appendingPathComponent(filename)
-    }
-
-    /// Load NSImage for display (file icon or image thumbnail).
-    var displayImage: NSImage? {
-        switch contentType {
-        case "file":
-            if let path = filePath {
-                return NSWorkspace.shared.icon(forFile: path)
-            }
-            return nil
-        case "image":
-            if let path = imagePath {
-                return NSImage(contentsOfFile: path)
-            }
-            return nil
-        default:
-            return nil
-        }
     }
 }
 
@@ -257,14 +228,6 @@ final class SearchViewModel: ObservableObject {
 
     // Action panel
     @Published var showActionPanel = false
-
-    /// Icon cache keyed by app path
-    private let iconCache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 32
-        return cache
-    }()
-
 
     /// Callback to hide panel and paste to frontmost app (set by SearchPanel)
     var onPasteAndHide: (() -> Void)?
@@ -389,8 +352,6 @@ final class SearchViewModel: ObservableObject {
                     var result = SearchResult(
                         title: name,
                         subtitle: "Application",
-                        appPath: path,
-                        systemIcon: "app.fill",
                         score: fuzzyScore(query, name) + ranking
                     ) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
@@ -411,8 +372,7 @@ final class SearchViewModel: ObservableObject {
                 let expansion = snippet.expansion
                 return SearchResult(
                     title: snippet.name,
-                    subtitle: "Snippet: \(snippet.keyword)",
-                    systemIcon: "doc.text.fill"
+                    subtitle: "Snippet: \(snippet.keyword)"
                 ) { [weak self] in
                     self?.expandAndPasteSnippet(expansion)
                 }
@@ -426,7 +386,6 @@ final class SearchViewModel: ObservableObject {
             let r = SearchResult(
                 title: "Snippets",
                 subtitle: "Command",
-                systemIcon: "text.quote",
                 score: fuzzyScore(query, "Snippets") + commandRanking(for: "Snippets")
             ) { [weak self] in
                 self?.incrementCommandRanking("Snippets")
@@ -439,7 +398,6 @@ final class SearchViewModel: ObservableObject {
             let r = SearchResult(
                 title: "Clipboard History",
                 subtitle: "Command",
-                systemIcon: "doc.on.clipboard",
                 score: fuzzyScore(query, "Clipboard History") + commandRanking(for: "Clipboard History")
             ) { [weak self] in
                 self?.incrementCommandRanking("Clipboard History")
@@ -452,7 +410,6 @@ final class SearchViewModel: ObservableObject {
             commandResults.append(SearchResult(
                 title: "Update Ainto",
                 subtitle: "Version \(version) is available",
-                systemIcon: "arrow.up.circle",
                 score: fuzzyScore(query, "Update Ainto")
             ) { [weak self] in
                 self?.onShowUpdate?()
@@ -736,13 +693,13 @@ final class SearchViewModel: ObservableObject {
     /// App-specific actions.
     static func appActions(path: String) -> [ActionItem] {
         [
-            ActionItem(title: "Open Application", icon: "arrow.up.forward.app", shortcut: "↵") {
+            ActionItem(title: "Open Application", shortcut: "↵") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
             },
-            ActionItem(title: "Show in Finder", icon: "folder", shortcut: nil) {
+            ActionItem(title: "Show in Finder", shortcut: nil) {
                 NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
             },
-            ActionItem(title: "Show Info in Finder", icon: "info.circle", shortcut: nil) {
+            ActionItem(title: "Show Info in Finder", shortcut: nil) {
                 let url = URL(fileURLWithPath: path)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 // Cmd+I after a short delay
@@ -756,11 +713,11 @@ final class SearchViewModel: ObservableObject {
                     iUp?.post(tap: .cghidEventTap)
                 }
             },
-            ActionItem(title: "Copy Path", icon: "doc.on.doc", shortcut: nil) {
+            ActionItem(title: "Copy Path", shortcut: nil) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(path, forType: .string)
             },
-            ActionItem(title: "Copy Bundle ID", icon: "number", shortcut: nil) {
+            ActionItem(title: "Copy Bundle ID", shortcut: nil) {
                 if let bundle = Bundle(path: path), let id = bundle.bundleIdentifier {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(id, forType: .string)
@@ -786,9 +743,7 @@ final class SearchViewModel: ObservableObject {
                     let path = entry["path"] as? String ?? ""
                     var result = SearchResult(
                         title: name,
-                        subtitle: "Application",
-                        appPath: path,
-                        systemIcon: "app.fill"
+                        subtitle: "Application"
                     ) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
                         rc_update_ranking(path)
@@ -802,14 +757,12 @@ final class SearchViewModel: ObservableObject {
         // Built-in commands
         results.append(SearchResult(
             title: "Clipboard History",
-            subtitle: "Command",
-            systemIcon: "doc.on.clipboard"
+            subtitle: "Command"
         ) { [weak self] in self?.goToClipboard() })
 
         results.append(SearchResult(
             title: "Snippets",
-            subtitle: "Command",
-            systemIcon: "text.quote"
+            subtitle: "Command"
         ) { [weak self] in self?.goToSnippets() })
 
         return results
@@ -860,20 +813,5 @@ final class SearchViewModel: ObservableObject {
             }
         }
         return nil
-    }
-
-    // MARK: - Private
-
-    func icon(for result: SearchResult) -> NSImage? {
-        guard let path = result.appPath else {
-            return NSImage(systemSymbolName: result.systemIcon ?? "app.fill", accessibilityDescription: nil)
-        }
-        if let cached = iconCache.object(forKey: path as NSString) {
-            return cached
-        }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: 32, height: 32)
-        iconCache.setObject(icon, forKey: path as NSString)
-        return icon
     }
 }

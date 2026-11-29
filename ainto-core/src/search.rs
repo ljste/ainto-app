@@ -7,7 +7,6 @@ pub struct AppEntry {
     pub search_name: String,       // lowercase, for matching
     pub path: String,              // app bundle path
     pub bundle_id: Option<String>, // CFBundleIdentifier, for dedup
-    pub icon_png: Option<Vec<u8>>, // PNG bytes for icon
     pub ranking: i32,
 }
 

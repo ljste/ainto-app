@@ -2,7 +2,7 @@ import Foundation
 import Sparkle
 
 /// Takes over Sparkle's scheduled update alerts and reports the pending
-/// version, so the search panel and menu bar can show it instead.
+/// version, so the search panel can show it.
 ///
 /// For a background app, Sparkle shows a scheduled update alert behind every
 /// other window unless the app launched moments ago. Ainto stays running for

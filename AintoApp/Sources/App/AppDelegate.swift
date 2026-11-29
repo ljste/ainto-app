@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hotkeyManager: HotkeyManager?
     private var clipboardMonitor: ClipboardMonitor?
     private var textExpander: TextExpander?
-    private var trayManager: TrayManager?
     private var settingsWindow: NSWindow?
     /// Live config-file watchers, keyed by file name.
     private var configWatchers: [String: DispatchSourceFileSystemObject] = [:]
@@ -72,16 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         textExpander = TextExpander()
         applySnippetsEnabled()
 
-        // Set up tray icon
-        trayManager = TrayManager(
-            hotkeyManager: hotkeyManager,
-            onSettings: { [weak self] in self?.openSettings() },
-            onShowUpdate: { [weak self] in self?.showPendingUpdate() }
-        )
-
         updateReminder.onChange = { [weak self] version in
             self?.searchPanel?.viewModel.pendingUpdateVersion = version
-            self?.trayManager?.setPendingUpdate(version)
         }
 
         // Watch ~/.config/ainto/ for external file changes (e.g. manual TOML edits)
@@ -195,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func toggleSearchPanel() {
         if searchPanel == nil {
-            let panel = SearchPanel()
+            let panel = SearchPanel { [weak self] in self?.openSettings() }
             panel.viewModel.onSnippetsChanged = { [weak self] in self?.applySnippetsEnabled() }
             panel.viewModel.onShowUpdate = { [weak self] in self?.showPendingUpdate() }
             panel.viewModel.pendingUpdateVersion = updateReminder.pendingVersion
@@ -210,7 +201,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { openSettings() }
+        return true
+    }
+
     private func openSettings() {
+        searchPanel?.hidePanel()
         if let window = settingsWindow {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)

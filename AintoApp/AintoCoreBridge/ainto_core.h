@@ -23,8 +23,10 @@ int32_t rc_config_save(const char* json);
 // App Discovery & Search
 // ============================================================
 
-/// Discover all installed apps, returns JSON array string
+/// Refresh the app index and report whether it changed.
 bool rc_refresh_app_index(void);
+
+/// Return app metadata as JSON. The legacy icon parameter is ignored.
 const char* rc_discover_apps(bool store_icons);
 
 /// Search apps by query, returns JSON array string

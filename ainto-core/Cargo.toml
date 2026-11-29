@@ -31,11 +31,9 @@ uuid = { version = "1", features = ["v4"] }
 # macOS frameworks (for app discovery)
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-block2 = "0.6"
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSDictionary", "NSBundle", "NSData", "NSValue"] }
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSImage", "NSRunningApplication", "NSBitmapImageRep", "NSImageRep"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSDictionary", "NSBundle", "NSValue"] }
 
 [profile.release]
 lto = "thin"

@@ -83,10 +83,9 @@ pub extern "C" fn rc_config_save(json: *const c_char) -> i32 {
 // ============================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rc_discover_apps(store_icons: bool) -> *const c_char {
-    let apps = discovery::get_installed_apps(store_icons);
+pub extern "C" fn rc_discover_apps(_store_icons: bool) -> *const c_char {
+    let apps = discovery::get_installed_apps();
 
-    // Build JSON manually since AppEntry isn't Serialize (has icon bytes)
     let json_entries: Vec<serde_json::Value> = apps
         .iter()
         .map(|a| {
@@ -94,7 +93,7 @@ pub extern "C" fn rc_discover_apps(store_icons: bool) -> *const c_char {
                 "display_name": a.display_name,
                 "search_name": a.search_name,
                 "path": a.path,
-                "has_icon": a.icon_png.is_some(),
+                "has_icon": false,
                 "ranking": a.ranking,
             })
         })
@@ -107,7 +106,7 @@ pub extern "C" fn rc_discover_apps(store_icons: bool) -> *const c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rc_refresh_app_index() -> bool {
-    replace_app_index(discovery::get_installed_apps(false))
+    replace_app_index(discovery::get_installed_apps())
 }
 
 fn replace_app_index(apps: Vec<search::AppEntry>) -> bool {

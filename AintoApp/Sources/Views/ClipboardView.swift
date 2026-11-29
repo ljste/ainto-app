@@ -191,12 +191,6 @@ struct ClipboardPreview: View {
                         }
                     case "file":
                         VStack(spacing: 12) {
-                            if let img = previewImage {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: 64, height: 64)
-                            }
                             Text(item.displayTitle)
                                 .font(.system(size: 14, weight: .medium))
                             if let path = item.filePath {
@@ -309,11 +303,9 @@ struct ClipboardPreview: View {
         imageDimensions = nil
         imageSize = nil
 
-        // Load image/icon and metadata off main thread
         let capturedItem = item
         let result = await Task.detached { () -> PreviewMetadata in
             var meta = PreviewMetadata()
-            meta.image = capturedItem.displayImage
 
             switch capturedItem.contentType {
             case "file":
@@ -332,11 +324,12 @@ struct ClipboardPreview: View {
                     }
                 }
             case "image":
-                if let img = meta.image {
+                guard let path = capturedItem.imagePath else { break }
+                if let img = NSImage(contentsOfFile: path) {
+                    meta.image = img
                     meta.imageDimensions = "\(Int(img.size.width))×\(Int(img.size.height))"
                 }
-                if let path = capturedItem.imagePath,
-                   let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
                    let s = attrs[.size] as? UInt64 {
                     let kb = Double(s) / 1024
                     meta.imageSize = kb < 1024 ? String(format: "%.1f KB", kb) : String(format: "%.1f MB", kb / 1024)
