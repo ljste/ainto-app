@@ -18,7 +18,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
 
     init(model: SearchViewModel) {
         self.model = model
-        super.init(frame: NSRect(x: 0, y: 0, width: 680, height: 96))
+        super.init(frame: .zero)
         blendingMode = .behindWindow
         state = .active
         queryField.isBordered = false
@@ -32,6 +32,7 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
             label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
         }
+        hints.lineBreakMode = .byTruncatingTail
         updateButton.isBordered = false
         updateButton.target = self
         updateButton.action = #selector(showUpdate)
@@ -102,13 +103,6 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
 
     func update() {
         let hasRows = !model.results.isEmpty
-        let desiredHeight = Theme.searchBarHeight + 38 + (hasRows ? Theme.resultListMaxHeight : 0)
-        if let window, window.frame.height != desiredHeight || window.frame.width != 680 {
-            var rect = window.frame
-            rect.origin.y = rect.maxY - desiredHeight
-            rect.size = NSSize(width: 680, height: desiredHeight)
-            window.setFrame(rect, display: true)
-        }
         if queryField.stringValue != model.query { queryField.stringValue = model.query }
         scroll.isHidden = !hasRows
 
@@ -147,8 +141,9 @@ final class LauncherView: PanelEffectView, NSTextFieldDelegate, NSTableViewDataS
         scroll.frame = NSRect(x: 0, y: 48, width: width, height: max(0, top - 58))
         footer.frame = NSRect(x: 20, y: 11, width: 150, height: 16)
         updateButton.frame = NSRect(x: 12, y: 7, width: 175, height: 24)
-        hints.sizeToFit()
-        hints.setFrameOrigin(NSPoint(x: width - 20 - hints.frame.width, y: 11))
+        let occupiedWidth = updateButton.isHidden ? 20 + footer.intrinsicContentSize.width : updateButton.frame.maxX
+        let hintsWidth = min(hints.intrinsicContentSize.width, max(0, width - occupiedWidth - 32))
+        hints.frame = NSRect(x: width - 20 - hintsWidth, y: 11, width: hintsWidth, height: 16)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { model.results.count }

@@ -87,7 +87,6 @@ struct ClipboardView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .frame(height: 300)
             } else {
                 HStack(spacing: 0) {
                     // Left: grouped item list (NSTableView for cell reuse + native selection)
@@ -110,7 +109,7 @@ struct ClipboardView: View {
                     .frame(maxWidth: .infinity)
                     .paneBackground()
                 }
-                .frame(height: Theme.splitListHeight)
+                .frame(maxHeight: .infinity)
                 .onAppear { previewItem = selectedItem }
                 // The list can change under a fixed selection index — e.g. a new
                 // clipboard item is inserted at the top — so the selected item's
@@ -136,7 +135,7 @@ struct ClipboardView: View {
             .padding(.vertical, 8)
             .barBackground()
         }
-        .frame(width: 680)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var selectedItem: ClipboardItem? {

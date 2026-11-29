@@ -194,7 +194,9 @@ struct ClipboardTableView: NSViewRepresentable {
             let clip = scrollView.contentView
             let topInset = scrollView.contentInsets.top
             let firstVisible = max(0, Int(((clip.bounds.minY + topInset) / tableView.rowHeight).rounded()))
-            let first = Theme.firstVisibleRow(keeping: row, from: firstVisible) ?? firstVisible
+            let listHeight = clip.bounds.height - topInset - scrollView.contentInsets.bottom
+            let visibleRows = max(1, Int(listHeight / tableView.rowHeight))
+            let first = min(row, max(firstVisible, row - visibleRows + 1))
             let target = NSPoint(x: 0, y: CGFloat(first) * tableView.rowHeight - topInset)
             guard clip.bounds.origin != target else { return }
             clip.scroll(to: target)

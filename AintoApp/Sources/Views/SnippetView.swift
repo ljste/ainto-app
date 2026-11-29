@@ -5,8 +5,6 @@ import AintoCore
 /// Snippet management sub-page — list + preview/edit.
 struct SnippetView: View {
     @ObservedObject var viewModel: SearchViewModel
-    /// Top row of the visible window of the list.
-    @State private var firstVisibleSnippet = 0
     @FocusState private var isFilterFocused: Bool
 
     var body: some View {
@@ -79,7 +77,6 @@ struct SnippetView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .frame(height: 300)
             } else {
                 HStack(spacing: 0) {
                     // Left: snippet list
@@ -106,14 +103,7 @@ struct SnippetView: View {
                         .clipToListMargins()
                         .onChange(of: viewModel.snippetSelectedIndex) { _, newIndex in
                             let items = viewModel.filteredSnippets
-                            guard newIndex < items.count,
-                                  let first = Theme.firstVisibleRow(keeping: newIndex, from: firstVisibleSnippet)
-                            else { return }
-                            firstVisibleSnippet = first
-                            proxy.scrollTo(items[first].id, anchor: .top)
-                        }
-                        .onChange(of: viewModel.filteredSnippets.first?.id) { _, _ in
-                            firstVisibleSnippet = 0
+                            if items.indices.contains(newIndex) { proxy.scrollTo(items[newIndex].id) }
                         }
                     }
                     .frame(width: 280)
@@ -127,7 +117,7 @@ struct SnippetView: View {
                     .frame(maxWidth: .infinity)
                     .paneBackground()
                 }
-                .frame(height: Theme.splitListHeight)
+                .frame(maxHeight: .infinity)
                 }
             }
 
@@ -155,7 +145,7 @@ struct SnippetView: View {
             .padding(.vertical, 8)
             .barBackground()
         }
-        .frame(width: 680)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var isNewSnippet: Bool {
@@ -347,7 +337,7 @@ struct SnippetEditForm: View {
             }
 
         }
-        .frame(height: 420)
+        .frame(maxHeight: .infinity)
     }
 
     private func binding(_ keyPath: WritableKeyPath<SnippetItem, String>) -> Binding<String> {

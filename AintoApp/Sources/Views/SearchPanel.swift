@@ -5,7 +5,7 @@ import SwiftUI
 /// Uses NSPanel + .nonactivatingPanel so the previously focused app keeps focus.
 /// This allows "paste to frontmost app" to work after selecting a clipboard item.
 @MainActor
-final class SearchPanel: NSPanel {
+final class SearchPanel: NSPanel, NSWindowDelegate {
     private lazy var launcherView = LauncherView(model: viewModel)
     let viewModel = SearchViewModel()
     private let openSettings: () -> Void
@@ -21,13 +21,15 @@ final class SearchPanel: NSPanel {
     init(openSettings: @escaping () -> Void) {
         self.openSettings = openSettings
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
-            styleMask: [.nonactivatingPanel],
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 458),
+            styleMask: [.nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
 
         self.contentView = launcherView
+        contentMinSize = NSSize(width: 480, height: 200)
+        delegate = self
         self.level = .floating
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.isMovableByWindowBackground = true
@@ -54,6 +56,7 @@ final class SearchPanel: NSPanel {
             self?.pasteToFrontmostApp()
         }
 
+        restoreOrPlacePanel()
     }
 
     private func displayPage() {
@@ -63,34 +66,34 @@ final class SearchPanel: NSPanel {
             launcherView.selectQuery()
         } else if contentView === launcherView {
             let hosted = NSHostingView(rootView: MainView(viewModel: viewModel))
+            hosted.sizingOptions = []
             contentView = hosted
             Theme.shapePanelWindow(hosted, radius: Theme.panelRadius)
-            setContentSize(hosted.fittingSize)
         }
     }
 
-    /// Whether the user has ever positioned the panel manually.
-    private var hasUserPosition = false
+    private func restoreOrPlacePanel() {
+        let autosaveName = "AintoLauncher"
+        if !setFrameUsingName(autosaveName),
+           let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            var rect = frame
+            rect.size.width = min(rect.width, visible.width)
+            rect.size.height = min(rect.height, visible.height)
+            rect.origin.x = visible.midX - rect.width / 2
+            rect.origin.y = visible.maxY - rect.height - (visible.height - rect.height) / 4
+            setFrame(rect, display: false)
+        }
+        setFrameAutosaveName(autosaveName)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        if actionWindow != nil { hideActionPanel() }
+    }
 
     func showPanel() {
-        // Remember the currently focused app before showing
         previousApp = NSWorkspace.shared.frontmostApplication
-
         if viewModel.page == .main { launcherView.update() }
-
-        if !hasUserPosition {
-            let screen = NSScreen.screens.first(where: {
-                NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
-            }) ?? NSScreen.main ?? NSScreen.screens.first
-
-            if let screen {
-                let screenFrame = screen.visibleFrame
-                let x = screenFrame.midX - frame.width / 2
-                let y = screenFrame.maxY - (screenFrame.height * 0.25)
-                setFrameOrigin(NSPoint(x: x, y: y))
-            }
-            hasUserPosition = true
-        }
 
         // Do NOT call NSApp.activate — keep the previous app focused
         makeKeyAndOrderFront(nil)
@@ -165,11 +168,14 @@ final class SearchPanel: NSPanel {
         window.animationBehavior = .none
         window.level = .floating
 
-        // Position to the right of the main panel
-        let mainFrame = self.frame
-        let x = mainFrame.maxX + 8
-        let y = mainFrame.maxY - hosting.frame.height - 40
-        window.setFrameOrigin(NSPoint(x: x, y: y))
+        var origin = NSPoint(x: frame.maxX + 8, y: frame.maxY - hosting.frame.height - 40)
+        if let visible = screen?.visibleFrame {
+            if origin.x + hosting.frame.width > visible.maxX {
+                origin.x = max(visible.minX, frame.minX - hosting.frame.width - 8)
+            }
+            origin.y = max(visible.minY, min(origin.y, visible.maxY - hosting.frame.height))
+        }
+        window.setFrameOrigin(origin)
 
         window.orderFront(nil)
         actionWindow = window

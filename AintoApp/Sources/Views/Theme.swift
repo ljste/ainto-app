@@ -53,33 +53,10 @@ enum Theme {
     /// pages doesn't shift the list below.
     static let searchBarHeight: CGFloat = 52
 
-    // Lists are sized to a whole number of rows and scroll a whole row at a
-    // time, so a row is never left half under the header or the footer.
     static let rowSpacing: CGFloat = 2
-    static let maxVisibleRows = 7
-
     static let resultRowHeight: CGFloat = 48
-    static let resultListMaxHeight = listHeight(rowHeight: resultRowHeight)
-
-    /// Rows in the snippets list beside its preview pane.
     static let listRowHeight: CGFloat = 42
-    static let splitListHeight = listHeight(rowHeight: listRowHeight)
-    /// The clipboard's NSTableView rows carry the row spacing inside them.
     static let clipboardRowHeight: CGFloat = listRowHeight + rowSpacing
-
-    private static func listHeight(rowHeight: CGFloat) -> CGFloat {
-        rowInset * 2
-            + rowHeight * CGFloat(maxVisibleRows)
-            + rowSpacing * CGFloat(maxVisibleRows - 1)
-    }
-
-    /// The top row a list should scroll to so `index` stays inside the
-    /// visible window that starts at `firstVisible`, or nil if it already is.
-    static func firstVisibleRow(keeping index: Int, from firstVisible: Int) -> Int? {
-        if index < firstVisible { return index }
-        if index >= firstVisible + maxVisibleRows { return index - maxVisibleRows + 1 }
-        return nil
-    }
 }
 
 private struct PanelBackground: View {
