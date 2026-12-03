@@ -232,13 +232,24 @@ fn query_app(path: &Path) -> Option<AppEntry> {
         return None;
     }
 
-    let name = get_localized_string(ns_string!("CFBundleDisplayName"))
-        .or_else(|| get_localized_string(ns_string!("CFBundleName")))
-        .or_else(|| get_string(ns_string!("CFBundleDisplayName")))
-        .or_else(|| get_string(ns_string!("CFBundleName")))
-        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
-
     let bundle_id = get_string(ns_string!("CFBundleIdentifier"));
+    let filename = || {
+        path.file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    };
+    // Shortcuts stores the workflow name in the filename of each exported app.
+    let name = if bundle_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("com.apple.shortcuts.droplet."))
+    {
+        filename()
+    } else {
+        get_localized_string(ns_string!("CFBundleDisplayName"))
+            .or_else(|| get_localized_string(ns_string!("CFBundleName")))
+            .or_else(|| get_string(ns_string!("CFBundleDisplayName")))
+            .or_else(|| get_string(ns_string!("CFBundleName")))
+            .or_else(filename)
+    }?;
 
     Some(AppEntry {
         display_name: name.clone(),
@@ -289,4 +300,38 @@ pub fn get_installed_apps() -> Vec<AppEntry> {
     });
 
     apps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::query_app;
+    use crate::search::AppIndex;
+    use std::{env, fs};
+    use uuid::Uuid;
+
+    #[test]
+    fn exported_shortcut_is_searchable_by_its_filename() {
+        let root = env::temp_dir().join(format!("ainto-shortcut-{}", Uuid::new_v4()));
+        let app = root.join("Start Music.app");
+        let contents = app.join("Contents");
+        fs::create_dir_all(&contents).unwrap();
+        fs::write(
+            contents.join("Info.plist"),
+            r#"<plist version="1.0"><dict>
+                <key>CFBundlePackageType</key><string>APPL</string>
+                <key>CFBundleIdentifier</key><string>com.apple.shortcuts.droplet.test</string>
+                <key>CFBundleName</key><string>ShortcutDroplet</string>
+                <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+            </dict></plist>"#,
+        )
+        .unwrap();
+
+        let entry = objc2::rc::autoreleasepool(|_| query_app(&app));
+        fs::remove_dir_all(&root).unwrap();
+        let index = AppIndex::new(vec![entry.unwrap()]);
+        let results = index.search("start music");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].display_name, "Start Music");
+        assert_eq!(results[0].path, app.to_str().unwrap());
+    }
 }
