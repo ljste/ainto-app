@@ -15,7 +15,9 @@ use std::{
     sync::LazyLock,
 };
 
-use objc2_foundation::{NSBundle, NSNumber, NSString, NSURL, ns_string};
+use objc2_foundation::{
+    NSBundle, NSNumber, NSString, NSURL, NSURLBookmarkResolutionOptions, ns_string,
+};
 
 use crate::search::AppEntry;
 
@@ -177,6 +179,18 @@ fn query_app(path: &Path) -> Option<AppEntry> {
     }
 
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let alias = is_in_user_app_directory(path) && path.is_file();
+    let url = if alias {
+        let options = NSURLBookmarkResolutionOptions::WithoutUI
+            | NSURLBookmarkResolutionOptions::WithoutMounting;
+        let target = NSURL::URLByResolvingAliasFileAtURL_options_error(&url, options).ok()?;
+        if !target.isFileURL() || target.pathExtension()?.to_string() != "app" {
+            return None;
+        }
+        target
+    } else {
+        url
+    };
     let bundle = NSBundle::bundleWithURL(&url)?;
     let info = bundle.infoDictionary()?;
     // Localized Info.plist values (from InfoPlist.strings). Some apps ship a
@@ -238,9 +252,10 @@ fn query_app(path: &Path) -> Option<AppEntry> {
             .map(|stem| stem.to_string_lossy().into_owned())
     };
     // Shortcuts stores the workflow name in the filename of each exported app.
-    let name = if bundle_id
-        .as_deref()
-        .is_some_and(|id| id.starts_with("com.apple.shortcuts.droplet."))
+    let name = if alias
+        || bundle_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("com.apple.shortcuts.droplet."))
     {
         filename()
     } else {
@@ -254,7 +269,11 @@ fn query_app(path: &Path) -> Option<AppEntry> {
     Some(AppEntry {
         display_name: name.clone(),
         search_name: name.to_lowercase(),
-        path: path.to_string_lossy().into_owned(),
+        path: if alias {
+            url.path()?.to_string()
+        } else {
+            path.to_string_lossy().into_owned()
+        },
         bundle_id,
         ranking: 0,
     })
@@ -262,21 +281,25 @@ fn query_app(path: &Path) -> Option<AppEntry> {
 
 /// Get all installed applications.
 pub fn get_installed_apps() -> Vec<AppEntry> {
-    let paths = registered_app_urls().unwrap_or_else(|| {
-        // Fallback: scan known directories
-        let mut paths = Vec::new();
-        for dir in USER_APP_DIRS.iter() {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().is_some_and(|e| e == "app") {
-                        paths.push(path);
-                    }
-                }
+    let registered = registered_app_urls();
+    let scan_bundles = registered.is_none();
+    let mut paths = registered.unwrap_or_default();
+
+    // Launch Services can omit Finder aliases even when it lists their targets.
+    for dir in USER_APP_DIRS.iter() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "app")
+                && (scan_bundles || entry.file_type().is_ok_and(|kind| kind.is_file()))
+                && !paths.contains(&path)
+            {
+                paths.push(path);
             }
         }
-        paths
-    });
+    }
 
     let mut apps: Vec<AppEntry> = paths
         .iter()
